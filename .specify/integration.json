@@ -1,12 +1,12 @@
 {
-  "version": "1.4.4.dev0",
+  "version": "1.4.4",
   "integration_state_schema": 1,
   "installed_integrations": [
     "agy"
   ],
   "integration_settings": {
     "agy": {
-      "script": "ps",
+      "script": "sh",
       "invoke_separator": "-"
     }
   },
