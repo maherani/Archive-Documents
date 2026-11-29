@@ -1,0 +1,1757 @@
+openapi: 3.1.0
+info:
+  title: Archive-Documents Core Archival Vault API
+  version: 1.0.0
+  description: >
+    Formal versioned REST API contract (`/api/v1`) for Feature 001 — Core Archival Vault,
+    Access Control & Audit Foundation. All endpoints require a verified OIDC/JWT bearer token
+    (except `/api/v1/health`) and enforce strict server-side Default Deny, zero existence
+    leakage, and fail-closed immutable Audit Log persistence.
+servers:
+  - url: /api/v1
+    description: Versioned API base path behind Nginx reverse proxy
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Health
+  - name: Identity
+  - name: AdminUsersAndGroups
+  - name: GroupAdminOversight
+  - name: Folders
+  - name: FolderRequests
+  - name: FolderPermissions
+  - name: Documents
+  - name: AuditLogs
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Service liveness and database/storage readiness check
+      security: []
+      responses:
+        "200":
+          description: Service healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+        "503":
+          description: Dependency unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /me:
+    get:
+      tags: [Identity]
+      summary: Return verified current actor profile, role flags, and active group memberships
+      responses:
+        "200":
+          description: Authenticated actor context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentUserResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /admin/users:
+    get:
+      tags: [AdminUsersAndGroups]
+      summary: List user accounts (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+        - name: search
+          in: query
+          schema:
+            type: string
+            maxLength: 150
+      responses:
+        "200":
+          description: Paginated list of users
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedUsers"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+    post:
+      tags: [AdminUsersAndGroups]
+      summary: Create/register an enterprise user mapping (Super Admin only; zero passwords stored)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserCreateRequest"
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /admin/users/{user_id}:
+    get:
+      tags: [AdminUsersAndGroups]
+      summary: Get user details and current groups (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/UserIdParam"
+      responses:
+        "200":
+          description: User details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+    patch:
+      tags: [AdminUsersAndGroups]
+      summary: Update user display metadata, active status, or Super Admin flag (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/UserIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserUpdateRequest"
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /admin/groups:
+    get:
+      tags: [AdminUsersAndGroups]
+      summary: List user groups (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: Paginated groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedGroups"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+    post:
+      tags: [AdminUsersAndGroups]
+      summary: Create a user group (Super Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupCreateRequest"
+      responses:
+        "201":
+          description: Group created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /admin/groups/{group_id}:
+    get:
+      tags: [AdminUsersAndGroups]
+      summary: Get group details and members (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/GroupIdParam"
+      responses:
+        "200":
+          description: Group details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+    patch:
+      tags: [AdminUsersAndGroups]
+      summary: Rename a group (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/GroupIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupUpdateRequest"
+      responses:
+        "200":
+          description: Group updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /admin/groups/{group_id}/admin:
+    put:
+      tags: [AdminUsersAndGroups]
+      summary: Assign or clear the single Group Admin for a group (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/GroupIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id:
+                  type: ["string", "null"]
+                  format: uuid
+      responses:
+        "200":
+          description: Group Admin updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /admin/groups/{group_id}/members:
+    post:
+      tags: [AdminUsersAndGroups]
+      summary: Add a user to a group (Super Admin only; dynamic inheritance applies immediately)
+      parameters:
+        - $ref: "#/components/parameters/GroupIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Membership added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupMemberResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /admin/groups/{group_id}/members/{user_id}:
+    delete:
+      tags: [AdminUsersAndGroups]
+      summary: Remove a user from a group (Super Admin only; prior uploads and audit records preserved)
+      parameters:
+        - $ref: "#/components/parameters/GroupIdParam"
+        - $ref: "#/components/parameters/UserIdParam"
+      responses:
+        "204":
+          description: Membership removed
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /group-admin/groups/{group_id}/members:
+    get:
+      tags: [GroupAdminOversight]
+      summary: View-only member list for the Group Admin's own administered group (FR-006)
+      parameters:
+        - $ref: "#/components/parameters/GroupIdParam"
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: Paginated view-only member list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedGroupMembers"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /group-admin/groups/{group_id}/activity:
+    get:
+      tags: [GroupAdminOversight]
+      summary: View-only activity report / audit summary scoped strictly to folders authorized for this group (FR-006, zero cross-group leakage)
+      parameters:
+        - $ref: "#/components/parameters/GroupIdParam"
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+        - name: action_type
+          in: query
+          schema:
+            type: string
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Paginated group-scoped audit summary records
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedAuditLogs"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /group-admin/groups/{group_id}/documents:
+    get:
+      tags: [GroupAdminOversight]
+      summary: View-only document metadata listing scoped strictly to folders authorized for this group (FR-006)
+      parameters:
+        - $ref: "#/components/parameters/GroupIdParam"
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: Paginated group-scoped document metadata list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedDocuments"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /folders:
+    get:
+      tags: [Folders]
+      summary: List authorized folders (with effective Read/Write permission and locked System Tags; zero existence leakage)
+      parameters:
+        - name: parent_id
+          in: query
+          description: Omit for accessible top-level / root entries or specify authorized parent folder UUID
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: Paginated authorized folders
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedFolders"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /folders/{folder_id}:
+    get:
+      tags: [Folders]
+      summary: Get authorized folder details, breadcrumb path, effective permission, and locked System Tags
+      parameters:
+        - $ref: "#/components/parameters/FolderIdParam"
+      responses:
+        "200":
+          description: Folder details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /admin/folders:
+    post:
+      tags: [Folders]
+      summary: Direct folder creation at any depth including root (Super Admin only; enforces normalized duplicate-sibling check and auto-tagging)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FolderCreateRequest"
+      responses:
+        "201":
+          description: Folder created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /admin/folders/{folder_id}:
+    patch:
+      tags: [Folders]
+      summary: Rename or move a folder (Super Admin only; prevents cycles and automatically re-tags all descendants)
+      parameters:
+        - $ref: "#/components/parameters/FolderIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FolderUpdateRequest"
+      responses:
+        "200":
+          description: Folder renamed/moved and descendants re-tagged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /folder-requests:
+    get:
+      tags: [FolderRequests]
+      summary: List folder creation requests (Super Admin sees all; Group Admin sees own administered group's requests)
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, APPROVED, REJECTED]
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: Paginated folder creation requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedFolderRequests"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+    post:
+      tags: [FolderRequests]
+      summary: Submit a folder creation request (Group Admin only; parent_folder_id MUST be accessible to administered group, never root)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FolderRequestCreatePayload"
+      responses:
+        "201":
+          description: Folder creation request submitted in PENDING status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderRequestResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /admin/folder-requests/{request_id}/approve:
+    post:
+      tags: [FolderRequests]
+      summary: Approve a pending folder creation request with optional Super Admin name adjustment (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/RequestIdParam"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                approved_name:
+                  type: ["string", "null"]
+                  minLength: 1
+                  maxLength: 255
+                  description: Optional adjusted manual folder name; defaults to proposed_name
+                decision_reason:
+                  type: ["string", "null"]
+                  maxLength: 1000
+      responses:
+        "200":
+          description: Request approved and folder created with ancestor System Tags
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderRequestResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /admin/folder-requests/{request_id}/reject:
+    post:
+      tags: [FolderRequests]
+      summary: Reject a pending folder creation request without creating any folder (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/RequestIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision_reason]
+              properties:
+                decision_reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+      responses:
+        "200":
+          description: Request rejected and audited
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderRequestResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /admin/folders/{folder_id}/permissions:
+    get:
+      tags: [FolderPermissions]
+      summary: List explicit group permissions assigned on a folder (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/FolderIdParam"
+      responses:
+        "200":
+          description: Folder permission grants
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/FolderPermissionResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /admin/folders/{folder_id}/permissions/{group_id}:
+    put:
+      tags: [FolderPermissions]
+      summary: Grant or update READ/WRITE permission for a group on a folder (Super Admin only; propagates downward)
+      parameters:
+        - $ref: "#/components/parameters/FolderIdParam"
+        - $ref: "#/components/parameters/GroupIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permission_level]
+              properties:
+                permission_level:
+                  $ref: "#/components/schemas/PermissionLevel"
+      responses:
+        "200":
+          description: Permission granted/updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderPermissionResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+    delete:
+      tags: [FolderPermissions]
+      summary: Revoke explicit group permission on a folder (Super Admin only)
+      parameters:
+        - $ref: "#/components/parameters/FolderIdParam"
+        - $ref: "#/components/parameters/GroupIdParam"
+      responses:
+        "204":
+          description: Permission revoked
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /folders/{folder_id}/documents:
+    post:
+      tags: [Documents]
+      summary: Upload a new document with mandatory upload metadata (requires WRITE on folder or Super Admin)
+      parameters:
+        - $ref: "#/components/parameters/FolderIdParam"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+                - document_number
+                - document_date
+                - document_source
+                - classification_level
+              properties:
+                file:
+                  type: string
+                  format: binary
+                document_number:
+                  type: string
+                  minLength: 1
+                  maxLength: 150
+                document_date:
+                  type: string
+                  description: Canonical ISO date (YYYY-MM-DD) or validated Jalali date (YYYY/MM/DD with calendar=jalali)
+                document_date_calendar:
+                  type: string
+                  enum: [gregorian, jalali]
+                  default: gregorian
+                document_source:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                classification_level:
+                  $ref: "#/components/schemas/ClassificationLevel"
+                description:
+                  type: ["string", "null"]
+                  maxLength: 4000
+      responses:
+        "201":
+          description: Document ingested atomically with Version 1, SHA-256 fingerprint, and locked ancestor System Tags
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "413":
+          description: Payload exceeds configured maximum size limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: Disallowed actual file format detected via content inspection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /documents:
+    get:
+      tags: [Documents]
+      summary: List and search authorized documents across System Tags (logical AND) and all upload metadata fields (zero leakage)
+      parameters:
+        - name: folder_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: include_subfolders
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - name: tags
+          in: query
+          description: Repeated query param (`?tags=Fold+A&tags=Fold+B`); combined with logical AND after Persian/Arabic normalization
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+        - name: document_number
+          in: query
+          schema:
+            type: string
+        - name: document_source
+          in: query
+          schema:
+            type: string
+        - name: classification_level
+          in: query
+          schema:
+            $ref: "#/components/schemas/ClassificationLevel"
+        - name: description
+          in: query
+          schema:
+            type: string
+        - name: document_date_from
+          in: query
+          description: Inclusive start date (canonical YYYY-MM-DD or Jalali YYYY/MM/DD when date_calendar=jalali)
+          schema:
+            type: string
+        - name: document_date_to
+          in: query
+          description: Inclusive end date (canonical YYYY-MM-DD or Jalali YYYY/MM/DD when date_calendar=jalali)
+          schema:
+            type: string
+        - name: date_calendar
+          in: query
+          schema:
+            type: string
+            enum: [gregorian, jalali]
+            default: gregorian
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: Deterministically ordered, authorized-only paginated document results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedDocuments"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /documents/{document_id}:
+    get:
+      tags: [Documents]
+      summary: Get authorized document metadata, locked System Tags, and latest version summary (Read/Write or Super Admin)
+      parameters:
+        - $ref: "#/components/parameters/DocumentIdParam"
+      responses:
+        "200":
+          description: Document metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /documents/{document_id}/metadata:
+    patch:
+      tags: [Documents]
+      summary: Edit upload metadata (strictly original uploader with active WRITE on folder, or Super Admin; FR-017)
+      parameters:
+        - $ref: "#/components/parameters/DocumentIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentMetadataUpdateRequest"
+      responses:
+        "200":
+          description: Updated document metadata (immutable fields and System Tags preserved)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /documents/{document_id}/versions:
+    get:
+      tags: [Documents]
+      summary: List complete ordered immutable version history for an authorized document
+      parameters:
+        - $ref: "#/components/parameters/DocumentIdParam"
+      responses:
+        "200":
+          description: Ordered version history (latest first)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DocumentVersionResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+    post:
+      tags: [Documents]
+      summary: Register a new immutable document version with mandatory optimistic concurrency (`expected_version`)
+      parameters:
+        - $ref: "#/components/parameters/DocumentIdParam"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, expected_version]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                expected_version:
+                  type: integer
+                  minimum: 1
+                  description: Caller's expected current version number for optimistic concurrency (FR-022)
+      responses:
+        "201":
+          description: New immutable version registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentVersionResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          description: "Stale expected_version detected (code: VERSION_CONFLICT)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionConflictErrorResponse"
+        "413":
+          description: Payload exceeds configured maximum size limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: Disallowed actual file format detected via content inspection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /documents/{document_id}/download:
+    get:
+      tags: [Documents]
+      summary: Download latest version after mandatory SHA-256 integrity verification (Read/Write or Super Admin)
+      parameters:
+        - $ref: "#/components/parameters/DocumentIdParam"
+      responses:
+        "200":
+          description: Integrity-verified original file stream
+          headers:
+            X-Content-SHA256:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/IntegrityFailureError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /documents/{document_id}/versions/{version_id}/download:
+    get:
+      tags: [Documents]
+      summary: Download specific historical version after mandatory SHA-256 integrity verification
+      parameters:
+        - $ref: "#/components/parameters/DocumentIdParam"
+        - $ref: "#/components/parameters/VersionIdParam"
+      responses:
+        "200":
+          description: Integrity-verified historical file stream
+          headers:
+            X-Content-SHA256:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "500":
+          $ref: "#/components/responses/IntegrityFailureError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /admin/audit-logs:
+    get:
+      tags: [AuditLogs]
+      summary: Query immutable Audit Log records across the entire vault (Super Admin only; self-audited)
+      parameters:
+        - name: actor_user_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action_type
+          in: query
+          schema:
+            type: string
+        - name: target_type
+          in: query
+          schema:
+            type: string
+        - name: target_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: outcome
+          in: query
+          schema:
+            type: string
+            enum: [SUCCESS, DENIED, FAILED]
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/PageSizeParam"
+      responses:
+        "200":
+          description: Paginated immutable Audit Log records
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedAuditLogs"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSizeParam:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    UserIdParam:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    GroupIdParam:
+      name: group_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    FolderIdParam:
+      name: folder_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RequestIdParam:
+      name: request_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    DocumentIdParam:
+      name: document_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    VersionIdParam:
+      name: version_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    UnauthorizedError:
+      description: Missing, expired, or invalid verified OIDC/JWT identity
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ForbiddenError:
+      description: Actor lacks role permission for administrative action
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFoundError:
+      description: Resource does not exist or actor is unauthorized (indistinguishable for zero existence leakage)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ConflictError:
+      description: Duplicate normalized name, invalid state transition, or structural cycle conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ValidationError:
+      description: Strict server-side input validation failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    IntegrityFailureError:
+      description: Cryptographic SHA-256 verification mismatch detected; corrupted payload blocked
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    AuditUnavailableError:
+      description: Mandatory fail-closed Audit Log persistence failed; operation aborted
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    PermissionLevel:
+      type: string
+      enum: [READ, WRITE]
+
+    ClassificationLevel:
+      type: string
+      enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED]
+      description: >
+        Informational and searchable classification label ONLY (does NOT alter access control):
+        PUBLIC (عادی), INTERNAL (داخلی), CONFIDENTIAL (محرمانه), RESTRICTED (خیلی محرمانه).
+
+    ErrorResponse:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+
+    VersionConflictErrorResponse:
+      type: object
+      required: [code, message, request_id, expected_version, current_version]
+      properties:
+        code:
+          type: string
+          enum: [VERSION_CONFLICT]
+        message:
+          type: string
+        request_id:
+          type: string
+        expected_version:
+          type: integer
+        current_version:
+          type: integer
+
+    PaginationMeta:
+      type: object
+      required: [page, page_size, total_items, total_pages]
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total_items:
+          type: integer
+        total_pages:
+          type: integer
+
+    UserCreateRequest:
+      type: object
+      required: [external_subject, username, display_name]
+      properties:
+        external_subject:
+          type: string
+          minLength: 1
+          maxLength: 255
+        username:
+          type: string
+          minLength: 1
+          maxLength: 150
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        email:
+          type: ["string", "null"]
+          format: email
+        is_super_admin:
+          type: boolean
+          default: false
+
+    UserUpdateRequest:
+      type: object
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        email:
+          type: ["string", "null"]
+          format: email
+        is_active:
+          type: boolean
+        is_super_admin:
+          type: boolean
+
+    UserResponse:
+      type: object
+      required: [id, external_subject, username, display_name, is_super_admin, is_active, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        external_subject:
+          type: string
+        username:
+          type: string
+        display_name:
+          type: string
+        email:
+          type: ["string", "null"]
+        is_super_admin:
+          type: boolean
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    CurrentUserResponse:
+      type: object
+      required: [user, groups, administered_group_ids]
+      properties:
+        user:
+          $ref: "#/components/schemas/UserResponse"
+        groups:
+          type: array
+          items:
+            type: object
+            required: [id, name, is_group_admin]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              is_group_admin:
+                type: boolean
+        administered_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    GroupCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        group_admin_user_id:
+          type: ["string", "null"]
+          format: uuid
+
+    GroupUpdateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+
+    GroupResponse:
+      type: object
+      required: [id, name, group_admin_user_id, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        group_admin_user_id:
+          type: ["string", "null"]
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+
+    GroupMemberResponse:
+      type: object
+      required: [user_id, username, display_name, is_group_admin, assigned_at]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        display_name:
+          type: string
+        is_group_admin:
+          type: boolean
+        assigned_at:
+          type: string
+          format: date-time
+
+    FolderCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        parent_id:
+          type: ["string", "null"]
+          format: uuid
+
+    FolderUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        parent_id:
+          type: ["string", "null"]
+          format: uuid
+
+    FolderResponse:
+      type: object
+      required: [id, parent_id, name, system_tags, effective_permission, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        parent_id:
+          type: ["string", "null"]
+          format: uuid
+        name:
+          type: string
+        system_tags:
+          type: array
+          items:
+            type: string
+        effective_permission:
+          type: string
+          enum: [READ, WRITE, ADMIN]
+        created_at:
+          type: string
+          format: date-time
+
+    FolderRequestCreatePayload:
+      type: object
+      required: [group_id, parent_folder_id, proposed_name]
+      properties:
+        group_id:
+          type: string
+          format: uuid
+        parent_folder_id:
+          type: string
+          format: uuid
+        proposed_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+
+    FolderRequestResponse:
+      type: object
+      required: [id, group_id, requested_by, parent_folder_id, proposed_name, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+        requested_by:
+          type: string
+          format: uuid
+        parent_folder_id:
+          type: string
+          format: uuid
+        proposed_name:
+          type: string
+        approved_name:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [PENDING, APPROVED, REJECTED]
+        reviewed_by:
+          type: ["string", "null"]
+          format: uuid
+        reviewed_at:
+          type: ["string", "null"]
+          format: date-time
+        decision_reason:
+          type: ["string", "null"]
+        created_folder_id:
+          type: ["string", "null"]
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+
+    FolderPermissionResponse:
+      type: object
+      required: [id, group_id, folder_id, permission_level, granted_by, granted_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+        folder_id:
+          type: string
+          format: uuid
+        permission_level:
+          $ref: "#/components/schemas/PermissionLevel"
+        granted_by:
+          type: string
+          format: uuid
+        granted_at:
+          type: string
+          format: date-time
+
+    DocumentMetadataUpdateRequest:
+      type: object
+      properties:
+        document_number:
+          type: string
+          minLength: 1
+          maxLength: 150
+        document_date:
+          type: string
+        document_date_calendar:
+          type: string
+          enum: [gregorian, jalali]
+          default: gregorian
+        document_source:
+          type: string
+          minLength: 1
+          maxLength: 255
+        classification_level:
+          $ref: "#/components/schemas/ClassificationLevel"
+        description:
+          type: ["string", "null"]
+          maxLength: 4000
+
+    DocumentVersionResponse:
+      type: object
+      required:
+        - id
+        - document_id
+        - version_number
+        - original_filename
+        - detected_content_type
+        - size_bytes
+        - sha256_digest
+        - uploaded_by
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        document_id:
+          type: string
+          format: uuid
+        version_number:
+          type: integer
+        original_filename:
+          type: string
+        detected_content_type:
+          type: string
+        size_bytes:
+          type: integer
+        sha256_digest:
+          type: string
+        uploaded_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+
+    DocumentResponse:
+      type: object
+      required:
+        - id
+        - folder_id
+        - document_number
+        - document_date
+        - document_source
+        - classification_level
+        - current_version_number
+        - latest_version_id
+        - system_tags
+        - uploaded_by
+        - effective_permission
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        folder_id:
+          type: string
+          format: uuid
+        document_number:
+          type: string
+        document_date:
+          type: string
+          format: date
+        document_date_jalali:
+          type: string
+          description: Formatted Solar Hijri display helper (YYYY/MM/DD)
+        document_source:
+          type: string
+        classification_level:
+          $ref: "#/components/schemas/ClassificationLevel"
+        description:
+          type: ["string", "null"]
+        current_version_number:
+          type: integer
+        latest_version_id:
+          type: string
+          format: uuid
+        system_tags:
+          type: array
+          items:
+            type: string
+        uploaded_by:
+          type: string
+          format: uuid
+        effective_permission:
+          type: string
+          enum: [READ, WRITE, ADMIN]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AuditLogResponse:
+      type: object
+      required:
+        - id
+        - occurred_at
+        - actor_subject
+        - actor_role_context
+        - action_type
+        - access_path
+        - outcome
+        - reason_code
+        - safe_details
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+        actor_user_id:
+          type: ["string", "null"]
+          format: uuid
+        actor_subject:
+          type: string
+        actor_role_context:
+          type: string
+        action_type:
+          type: string
+        target_type:
+          type: ["string", "null"]
+        target_id:
+          type: ["string", "null"]
+          format: uuid
+        secondary_target_id:
+          type: ["string", "null"]
+          format: uuid
+        scope_folder_id:
+          type: ["string", "null"]
+          format: uuid
+        access_path:
+          type: string
+          enum: [UI_API, PROGRAMMATIC_API, BACKGROUND_WORKER]
+        outcome:
+          type: string
+          enum: [SUCCESS, DENIED, FAILED]
+        reason_code:
+          type: string
+        safe_details:
+          type: object
+          additionalProperties: true
+
+    PaginatedUsers:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserResponse"
+        pagination:
+          $ref: "#/components/schemas/PaginationMeta"
+
+    PaginatedGroups:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupResponse"
+        pagination:
+          $ref: "#/components/schemas/PaginationMeta"
+
+    PaginatedGroupMembers:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupMemberResponse"
+        pagination:
+          $ref: "#/components/schemas/PaginationMeta"
+
+    PaginatedFolders:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FolderResponse"
+        pagination:
+          $ref: "#/components/schemas/PaginationMeta"
+
+    PaginatedFolderRequests:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FolderRequestResponse"
+        pagination:
+          $ref: "#/components/schemas/PaginationMeta"
+
+    PaginatedDocuments:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentResponse"
+        pagination:
+          $ref: "#/components/schemas/PaginationMeta"
+
+    PaginatedAuditLogs:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLogResponse"
+        pagination:
+          $ref: "#/components/schemas/PaginationMeta"

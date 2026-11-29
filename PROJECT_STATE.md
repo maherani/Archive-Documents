@@ -13,7 +13,7 @@
 - **Project:** Archive-Documents (Standalone Enterprise Document Archiving System)
 - **Methodology:** Strict Spec-Driven Development (SDD) via GitHub Spec Kit
 - **Architecture Principle:** Standalone Archive Box — completely independent custom core, logically isolated and independently operated data/runtime, contract-only external & AI integration, 100% tech-agnostic governance
-- **Current Phase:** Phase 1 — Feature 001 Specification Clarified (`001-core-archival-vault`); awaiting final human review and approval for commit before `/speckit.plan`
+- **Current Phase:** Phase 1 — Feature 001 Implementation Plan & Design Artifacts Drafted (`001-core-archival-vault`); awaiting human review and approval before `/speckit.tasks`
 - **Last Updated:** 2026-11-29
 
 ### Completed
@@ -26,20 +26,23 @@
 - Removed stray untracked files (`Write-Host`, `where.exe`) from the repository root
 - Aligned `.specify/templates/tasks-template.md` with Constitution `v1.1.0` (mandatory scope & regression tests, explicit project-owner human approval checkpoints per increment/phase, Security & Audit Verification checks, and per-commit documentation/`PROJECT_STATE.md` sync)
 - Committed Phase 0 baseline (`00c5216`)
+- Finalized, clarified (6/6 domain clarifications), validated (`16/16` checklist), and committed Feature 001 specification on branch `001-core-archival-vault` (`a62a154`)
 
 ### Recent Changes
 
-- Created Feature 001 branch `001-core-archival-vault` and initialized `specs/001-core-archival-vault/`
-- Rewrote Feature 001 specification (`specs/001-core-archival-vault/spec.md`) in place (English, 100% technology-agnostic) with finalized business requirements: Super Admin / Group Admin / multi-group dynamic permission inheritance, folder hierarchy and approval workflow, unified `Read`/`Write` downward inheritance, atomic integrity-verified upload/immutable versioning/download with informational Classification Level metadata, deterministic ancestor-path auto-tagging and automatic re-tagging, RTL/Jalali tabular user panel with metadata/tag search, immutable sensitive-data-free audit logging, and explicit 5-slice `Out of Scope & Phased Constitution Compliance` boundaries
-- Re-verified Feature 001 specification quality checklist (`specs/001-core-archival-vault/checklists/requirements.md`)
-- Completed interactive `/speckit.clarify` session on `specs/001-core-archival-vault/spec.md` (6/6 domain clarifications resolved and encoded in English: Group Admin per-group scoping & cross-group isolation, post-upload metadata editability by original uploader with active `Write` + Super Admin, Group Admin folder-request parent scope & Super Admin approval-time name adjustment, System-Tags-only policy with `AND` multi-tag search, 4 canonical informational Classification Level labels & 50 MB / strict content-inspected allowlist defaults, and optimistic concurrency `Version Conflict` for concurrent version uploads; fixed `FR-013` sub-bullet indentation; re-validated `requirements.md` at 16/16)
-- Updated `PROJECT_STATE.md` (synchronized in English and Persian) with the 5-slice Temporary Planned Roadmap and Mandatory Pruning Rule
+- Executed `/speckit.plan` workflow on branch `001-core-archival-vault` and generated complete English Phase 0 & Phase 1 design artifacts:
+  - `specs/001-core-archival-vault/research.md`: Technical justification and trade-offs for Python 3.12/FastAPI/SQLAlchemy 2.0/Alembic, PostgreSQL 16, closure-table hierarchy & re-tagging, `StorageBackend` (`LocalIsolatedStorageBackend` + SHA-256), `libmagic` strict allowlist, `OIDC/JWT` boundary with fail-closed production guard for Dev/Test Local JWT Issuer, append-only `audit_logs` trigger & fail-closed recording, Persian/Arabic normalization & Jalali conversion, and RTL React/TypeScript/Tailwind behind Nginx/Docker Compose
+  - `specs/001-core-archival-vault/data-model.md`: Complete PostgreSQL 16 relational schema, `NULLS NOT DISTINCT` normalized sibling uniqueness, `folder_closure` cycle/inheritance model, optimistic version concurrency, single Group Admin constraint, `audit_logs` immutability trigger, and extension points for Features 002–005
+  - `specs/001-core-archival-vault/contracts/openapi.yaml`: Formal OpenAPI 3.1.0 contract (`/api/v1/...`) covering all Feature 001 operations, zero-existence-leakage errors, `409 VERSION_CONFLICT`, `500 INTEGRITY_VERIFICATION_FAILED`, and `503 AUDIT_UNAVAILABLE`
+  - `specs/001-core-archival-vault/plan.md`: Full architecture, Constitution `v1.1.0` Check (Principles I–VII, Gates 1–5, Phased Constitution Compliance), testing/verification matrix, modular `backend/` + `frontend/` + `deploy/` layout, and complexity tracking
+  - `specs/001-core-archival-vault/quickstart.md`: Reproducible local Docker Compose validation and automated testing walkthrough with zero external or AI dependencies
+- Synchronized `PROJECT_STATE.md` (English / Persian) with Feature 001 planning status
 
 ### Temporary Planned Roadmap (Vertical Slices — Non-Binding)
 
 > **Lifecycle & Mandatory Pruning Rule**: This roadmap is strictly temporary and informational; it does NOT replace or override approved Specifications (Constitution Principle V). Whenever a vertical slice is completed and explicitly accepted, its entry MUST be immediately removed from this temporary roadmap section (recording only the actual delivered capability under `Completed`) so future readers and agents never misinterpret completed or provisional plan items as active scope. Once all listed slices are completed, remove this entire temporary roadmap section.
 
-- **001 — Core Archival Vault, Access Control & Audit Foundation**: Standalone core vault with Super Admin / Group Admin / multi-group dynamic inheritance, folder hierarchy and approval workflow, unified `Read`/`Write` downward folder permissions, atomic integrity-verified upload, immutable versioning and download, deterministic ancestor-path auto-tagging and re-tagging, RTL/Jalali tabular user panel with tag/upload-metadata search, and complete immutable sensitive-data-free audit logging *(Clarified `spec.md` finalized — awaiting final human review and commit approval)*.
+- **001 — Core Archival Vault, Access Control & Audit Foundation**: Standalone core vault with Super Admin / Group Admin / multi-group dynamic inheritance, folder hierarchy and approval workflow, unified `Read`/`Write` downward folder permissions, atomic integrity-verified upload, immutable versioning and download, deterministic ancestor-path auto-tagging and re-tagging, RTL/Jalali tabular user panel with tag/upload-metadata search, and complete immutable sensitive-data-free audit logging *(Clarified `spec.md` committed at `a62a154`; `plan.md` and design artifacts drafted — awaiting human review and approval)*.
 - **002 — Operational Productivity & Advanced Folder Governance**: Secure in-browser preview, reusable folder structure templates, bulk upload with shared metadata, folder-to-file metadata inheritance, structured Archive Code, soft delete/trash recovery, breaking inheritance and explicit deny overrides, controlled taxonomies, and duplicate-file handling policy *(Planned — not started)*.
 - **003 — Authorized Full-Text Search & Operational Reporting**: Standalone (non-AI) authorized full-text content indexing and search, advanced audit dashboard and reporting, document register export, and operational notifications *(Planned — not started)*.
 - **004 — Lifecycle Governance, Portable Backup/Recovery & Enterprise Controls**: Retention schedules, legal hold, controlled disposal, verifiable lock-in-free backup/recovery/export workflows, and supplementary enterprise controls (time-bound access, dynamic watermarks, document approval workflow, edit check-out locking, inter-document linking) *(Planned — not started)*.
@@ -51,8 +54,8 @@
 
 ### Next Steps
 
-1. Final human review and explicit approval of clarified `specs/001-core-archival-vault/spec.md`, `specs/001-core-archival-vault/checklists/requirements.md`, and this synchronized `PROJECT_STATE.md` for the Feature 001 specification commit.
-2. Only after explicit human approval and commit of Feature 001 `spec.md`, proceed to `/speckit.plan`.
+1. Human review and explicit approval of `specs/001-core-archival-vault/plan.md`, `research.md`, `data-model.md`, `contracts/openapi.yaml`, `quickstart.md`, and this synchronized `PROJECT_STATE.md` for the Feature 001 plan commit.
+2. Only after explicit human approval and commit of the Feature 001 plan artifacts, proceed to `/speckit.tasks`.
 
 ---
 
@@ -63,7 +66,7 @@
 - **پروژه:** Archive-Documents (سامانه مستقل و سازمانی آرشیو اسناد)
 - **روش‌شناسی:** توسعه مبتنی بر مشخصات سخت‌گیرانه (Strict SDD) با GitHub Spec Kit
 - **اصل معماری:** جعبه آرشیو مستقل (Standalone Archive Box) — هسته اختصاصی کاملاً مستقل، داده و زیرساخت ایزوله منطقی با اداره مستقل، ارتباط صرفاً قراردادی با سامانه‌های خارجی و هوش مصنوعی، و حاکمیت ۱۰۰٪ مستقل از تکنولوژی
-- **فاز فعلی:** فاز ۱ — تکمیل شفاف‌سازی مشخصات قابلیت ۰۰۱ (`001-core-archival-vault`)؛ در انتظار بازبینی و تأیید نهایی انسانی برای Commit پیش از `/speckit.plan`
+- **فاز فعلی:** فاز ۱ — تدوین پیش‌نویس طرح فنی و اسناد طراحی قابلیت ۰۰۱ (`001-core-archival-vault`)؛ در انتظار بازبینی و تأیید انسانی پیش از `/speckit.tasks`
 - **آخرین به‌روزرسانی:** 2026-11-29
 
 ### موارد تکمیل‌شده
@@ -76,20 +79,23 @@
 - حذف فایل‌های اضافی و ردیابی‌نشده (`Write-Host` و `where.exe`) از ریشه مخزن
 - هم‌راستاسازی `.specify/templates/tasks-template.md` با قانون اساسی `v1.1.0` (تست‌های اجباری متناسب با دامنه و رگرسیون، نقاط کنترل تأیید صریح مالک پروژه/انسان در پایان هر گام و فاز، راستی‌آزمایی امنیت و ممیزی، و همگام‌سازی مستندات و `PROJECT_STATE.md` پیش از هر Commit)
 - ثبت Commit پایه فاز ۰ (`00c5216`)
+- نهایی‌سازی، شفاف‌سازی (۶ از ۶ ابهام دامنه‌ای)، راستی‌آزمایی چک‌لیست (`16/16`) و ثبت Commit مشخصات قابلیت ۰۰۱ روی شاخه `001-core-archival-vault` (`a62a154`)
 
 ### تغییرات اخیر
 
-- ایجاد شاخه `001-core-archival-vault` برای قابلیت ۰۰۱ و مقداردهی اولیه پوشه `specs/001-core-archival-vault/`
-- بازنویسی کامل مشخصات قابلیت ۰۰۱ (`specs/001-core-archival-vault/spec.md`) در محل فعلی (به زبان انگلیسی و ۱۰۰٪ مستقل از تکنولوژی) بر اساس نیازمندی‌های نهایی کسب‌وکار: حاکمیت کاربران/گروه‌ها/نقش‌های Super Admin و Group Admin و ارث‌بری پویای چندگروهی، سلسله‌مراتب پوشه‌ها و گردش کار درخواست ایجاد پوشه، مدل دوسطحی یکپارچه `Read`/`Write` با ارث‌بری روبه‌پایین، بارگذاری اتمی و راستی‌آزمایی‌شده همراه با نسخه‌بندی تغییرناپذیر و دانلود تأییدشده و برچسب اطلاعاتی سطح محرمانگی، برچسب‌گذاری خودکار سلسله‌مراتبی و بازمحاسبه خودکار، پنل جدولی فارسی/شمسی با جست‌وجو روی تگ‌ها و فراداده‌های بارگذاری، ثبت ممیزی تغییرناپذیر بدون اطلاعات حساس، و بخش صریح ۵-برشی `Out of Scope & Phased Constitution Compliance`
-- بازراستی‌آزمایی چک‌لیست کیفیت مشخصات قابلیت ۰۰۱ (`specs/001-core-archival-vault/checklists/requirements.md`)
-- تکمیل جلسه تعاملی `/speckit.clarify` روی `specs/001-core-archival-vault/spec.md` (رفع و ثبت ۶ از ۶ ابهام دامنه‌ای به زبان انگلیسی: محدودسازی اختیارات Group Admin به گروه تحت مدیریت خودش و عضو عادی بودن در سایر گروه‌ها، مجوز ویرایش فراداده بارگذاری برای بارگذارنده اصلی دارای `Write` فعال و Super Admin، محدودیت درخواست ایجاد پوشه به پوشه‌های دارای مجوز گروه و امکان اصلاح نام هنگام تأیید توسط Super Admin، انحصار تگ‌های سیستمی سلسله‌مراتبی و جست‌وجوی چندتگی با منطق `AND`، ۴ برچسب استاندارد اطلاعاتی سطح محرمانگی و پیش‌فرض سقف ۵۰ مگابایت و Allowlist سخت‌گیرانه مبتنی بر محتوای واقعی، و کنترل هم‌زمانی خوش‌بینانه با خطای `Version Conflict` برای آپلود هم‌زمان نسخه جدید؛ اصلاح تورفتگی زیرموارد `FR-013`؛ بازراستی‌آزمایی چک‌لیست `requirements.md` با نتیجه ۱۶/۱۶)
-- به‌روزرسانی دوزبانه `PROJECT_STATE.md` (انگلیسی و فارسی) با نقشه راه موقت ۵-برشی و حفظ قاعده اجباری هرس خودکار
+- اجرای جریان کار `/speckit.plan` روی شاخه `001-core-archival-vault` و تولید کامل اسناد طراحی فاز ۰ و فاز ۱ به زبان انگلیسی:
+  - `specs/001-core-archival-vault/research.md`: توجیه فنی و تحلیل گزینه‌ها برای Python 3.12 / FastAPI / SQLAlchemy 2.0 / Alembic، پایگاه داده PostgreSQL 16، الگوی جدول بستار (`folder_closure`) برای ارث‌بری و بازبرچسب‌گذاری، رابط انتزاعی `StorageBackend` (`LocalIsolatedStorageBackend` + SHA-256)، بازرسی محتوای واقعی `libmagic`، مرز احراز هویت `OIDC/JWT` با گارد Fail-Closed توقف راه‌اندازی Dev/Test Issuer در تولید، تریگر تغییرناپذیری `audit_logs` و ثبت Fail-Closed، نرمال‌سازی فارسی/عربی و تقویم جلالی، و رابط کاربری RTL مبتنی بر React/TypeScript/Tailwind پشت Nginx و Docker Compose
+  - `specs/001-core-archival-vault/data-model.md`: طرح کامل پایگاه داده رابطه‌ای PostgreSQL 16، قید یکتایی نام پوشه‌های هم‌سطح با `NULLS NOT DISTINCT`، مدل بستار سلسله‌مراتبی و جلوگیری از چرخه، کنترل هم‌زمانی خوش‌بینانه نسخه، قید تک‌مدیر گروه، تریگر تغییرناپذیری `audit_logs` و نقاط توسعه برای قابلیت‌های ۰۰۲ تا ۰۰۵
+  - `specs/001-core-archival-vault/contracts/openapi.yaml`: قرارداد رسمی OpenAPI 3.1.0 (`/api/v1/...`) برای تمامی عملیات قابلیت ۰۰۱ همراه با پاسخ‌های یکسان ضدنشت، خطای `409 VERSION_CONFLICT`، `500 INTEGRITY_VERIFICATION_FAILED` و `503 AUDIT_UNAVAILABLE`
+  - `specs/001-core-archival-vault/plan.md`: معماری جامع، بررسی انطباق با قانون اساسی `v1.1.0` (اصول اول تا هفتم، گیت‌های ۱ تا ۵ و انطباق مرحله‌ای)، ماتریس تست و راستی‌آزمایی، ساختار ماژولار `backend/` + `frontend/` + `deploy/` و ثبت توجیه پیچیدگی
+  - `specs/001-core-archival-vault/quickstart.md`: راهنمای تکرارپذیر راه‌اندازی محلی با Docker Compose و اجرای تست‌های خودکار بدون نیاز به هیچ سامانه خارجی یا هوش مصنوعی
+- همگام‌سازی دوزبانه `PROJECT_STATE.md` (انگلیسی و فارسی) با وضعیت مرحله طراحی فنی قابلیت ۰۰۱
 
 ### نقشه راه موقت برش‌های عمودی (غیرالزام‌آور)
 
 > **قاعده چرخه عمر و هرس اجباری (Mandatory Pruning Rule)**: این نقشه راه کاملاً موقت و صرفاً اطلاع‌رسانی است و به هیچ عنوان جایگزین Specificationهای تأییدشده یا مقدم بر آن‌ها نیست (اصل پنجم قانون اساسی). هر زمان یک برش عمودی تکمیل و به‌صراحت پذیرفته شود، ردیف مربوط به آن باید فوراً از این بخش نقشه راه موقت حذف شود (و صرفاً قابلیت واقعی تحویل‌شده در بخش «موارد تکمیل‌شده» ثبت گردد) تا خوانندگان و عامل‌های بعدی هرگز موارد تکمیل‌شده یا پیشنهادی را به‌عنوان دامنه فعال تلقی نکنند. پس از تکمیل تمامی برش‌های فهرست‌شده، کل این بخش نقشه راه موقت باید حذف شود.
 
-- **۰۰۱ — هسته مخزن آرشیو، کنترل دسترسی و زیرساخت ممیزی**: هسته مستقل با مدیریت کاربران، گروه‌ها، نقش‌های Super Admin و Group Admin و ارث‌بری پویای چندگروهی، سلسله‌مراتب پوشه‌ها و فرآیند درخواست ایجاد پوشه، مجوزهای دوسطحی یکپارچه `Read`/`Write` با ارث‌بری روبه‌پایین، بارگذاری اتمی همراه با راستی‌آزمایی یکپارچگی، نسخه‌بندی تغییرناپذیر و دانلود، برچسب‌گذاری خودکار سلسله‌مراتبی و بازمحاسبه خودکار، پنل جدولی فارسی/شمسی با جست‌وجو روی تگ‌ها و فراداده‌های بارگذاری، و ثبت کامل و تغییرناپذیر Audit Log بدون اطلاعات حساس *(مشخصات `spec.md` شفاف‌سازی و نهایی شد — در انتظار بازبینی و تأیید نهایی انسانی برای Commit)*.
+- **۰۰۱ — هسته مخزن آرشیو، کنترل دسترسی و زیرساخت ممیزی**: هسته مستقل با مدیریت کاربران، گروه‌ها، نقش‌های Super Admin و Group Admin و ارث‌بری پویای چندگروهی، سلسله‌مراتب پوشه‌ها و فرآیند درخواست ایجاد پوشه، مجوزهای دوسطحی یکپارچه `Read`/`Write` با ارث‌بری روبه‌پایین، بارگذاری اتمی همراه با راستی‌آزمایی یکپارچگی، نسخه‌بندی تغییرناپذیر و دانلود، برچسب‌گذاری خودکار سلسله‌مراتبی و بازمحاسبه خودکار، پنل جدولی فارسی/شمسی با جست‌وجو روی تگ‌ها و فراداده‌های بارگذاری، و ثبت کامل و تغییرناپذیر Audit Log بدون اطلاعات حساس *(مشخصات `spec.md` در `a62a154` ثبت شد؛ طرح فنی `plan.md` و اسناد طراحی تدوین شدند — در انتظار بازبینی و تأیید انسانی)*.
 - **۰۰۲ — بهره‌وری عملیاتی و حاکمیت پیشرفته پوشه‌ها**: پیش‌نمایش امن درون‌مرورگر، قالب‌های ساختار پوشه قابل استفاده مجدد، بارگذاری دسته‌ای با فراداده مشترک، ارث‌بری فراداده از پوشه به فایل، کد بایگانی ساختاریافته، حذف نرم و بازیابی از سطل زباله، شکستن ارث‌بری و قواعد منع صریح (Explicit Deny)، واژگان کنترل‌شده، و سیاست مدیریت فایل‌های تکراری *(برنامه‌ریزی‌شده — شروع نشده)*.
 - **۰۰۳ — جست‌وجوی تمام‌متن مجاز و گزارش‌گیری عملیاتی**: نمایه‌سازی و جست‌وجوی تمام‌متن مجاز (مستقل و بدون هوش مصنوعی)، داشبورد پیشرفته ممیزی و گزارش‌گیری، خروجی دفتر ثبت اسناد، و اعلان‌های عملیاتی *(برنامه‌ریزی‌شده — شروع نشده)*.
 - **۰۰۴ — حاکمیت چرخه عمر، پشتیبان‌گیری/بازیابی انتقال‌پذیر و کنترل‌های سازمانی**: زمان‌بندی‌های نگهداری، توقف حقوقی (Legal Hold)، امحای کنترل‌شده، فرآیندهای پشتیبان‌گیری، بازیابی و برون‌بری قابل راستی‌آزمایی و بدون قفل‌شدگی داده، و کنترل‌های تکمیلی سازمانی (دسترسی زمان‌دار، واترمارک پویا، گردش کار تأیید سند، قفل ویرایش Check-out و پیوند بین اسناد) *(برنامه‌ریزی‌شده — شروع نشده)*.
@@ -101,5 +107,5 @@
 
 ### مراحل بعدی
 
-1. بازبینی و تأیید صریح انسانی روی نسخه شفاف‌سازی‌شده `specs/001-core-archival-vault/spec.md`، چک‌لیست `specs/001-core-archival-vault/checklists/requirements.md` و این نسخه همگام‌شده `PROJECT_STATE.md` جهت ثبت Commit مشخصات قابلیت ۰۰۱.
-2. صرفاً پس از تأیید صریح انسانی و ثبت Commit مشخصات قابلیت ۰۰۱، ورود به مرحله `/speckit.plan`.
+1. بازبینی و تأیید صریح انسانی روی اسناد طراحی قابلیت ۰۰۱ شامل `specs/001-core-archival-vault/plan.md`، `research.md`، `data-model.md`، `contracts/openapi.yaml`، `quickstart.md` و این نسخه همگام‌شده `PROJECT_STATE.md` برای ثبت Commit طرح فنی.
+2. صرفاً پس از تأیید صریح انسانی و ثبت Commit اسناد طراحی قابلیت ۰۰۱، ورود به مرحله `/speckit.tasks`.
