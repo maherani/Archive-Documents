@@ -83,8 +83,10 @@ flowchart LR
      - Folder creation requests validate that `parent_folder_id IS NOT NULL` and that the administered group holds `READ` or `WRITE` on `parent_folder_id`.
    - **Upload Metadata Editability (`FR-017`, Q2)**: Allowed solely when `actor.is_super_admin` OR (`document.uploaded_by == actor.user_id` AND effective folder permission is `WRITE`).
    - **Classification Level (`FR-018`)**: Never referenced by the authorization engine—strictly informational and searchable metadata.
-   - **Zero Existence Leakage (`FR-016`, `FR-030`)**:
-     - Direct lookups (`/folders/{id}`, `/documents/{id}`, `/documents/{id}/download`, `/documents/{id}/versions`, `/group-admin/groups/{id}/*`) return uniform `404 NOT_FOUND` whenever the resource does not exist OR the caller is unauthorized, while internally writing an `AUTHZ_DENIED` Audit Log record with exact non-sensitive `reason_code`.
+   - **Zero Existence Leakage & Deterministic `404` vs `403` Policy (`FR-016`, `FR-030`)**:
+     - Whenever an actor has **zero authorized visibility** on a target resource or group (including any non-Group-Admin calling `/group-admin/groups/{id}/*`, or any caller lacking `Read`/`Write` on a folder/document/version), direct lookups and mutations MUST return uniform `404 NOT_FOUND` (zero existence leakage).
+     - Whenever an actor **already holds authorized visibility** (`Read`/`Write`) on the target resource but attempts a forbidden action (e.g., `Read`-only user attempting upload or new-version registration, or non-uploader `Write` user attempting metadata edit)—or whenever a non-Super-Admin calls `/admin/*`—the server MUST return `403 FORBIDDEN`.
+     - In BOTH cases (`404` and `403`), the server MUST record the exact internal `AUTHZ_DENIED` reason code in `audit_logs`.
      - Listings and searches apply the authorization predicate inside the SQL `WHERE` clause before `COUNT(*)` and pagination.
 
 ### 3. Storage Integrity, Optimistic Concurrency & Hierarchical Auto-Tagging
@@ -175,15 +177,20 @@ backend/
 │   │       └── identity.py       # Abstract TokenVerifier / IdentityProvider interface
 │   ├── application/
 │   │   ├── audit_service.py      # Fail-closed append-only AuditService + safe_details allowlist
+│   │   ├── audit_query_service.py # Super Admin global & Group Admin folder-scoped audit/activity queries
+│   │   ├── bootstrap_service.py  # Idempotent, audited Super Admin bootstrap via BOOTSTRAP_SUPER_ADMIN_SUBJECT
 │   │   ├── user_group_service.py # Super Admin user/group/membership & Group Admin services
 │   │   ├── folder_service.py     # Direct folder CRUD, closure maintenance, requests, re-tagging
 │   │   ├── permission_service.py # Group-to-folder READ/WRITE grants & effective inheritance
-│   │   └── document_service.py   # Atomic upload, libmagic/SHA-256, metadata edit, versioning, search, download
+│   │   ├── system_tag_service.py # Deterministic ancestor-path System Tag assignment & atomic re-tagging
+│   │   └── document_service.py   # Atomic upload, libmagic/SHA-256, metadata edit, move, versioning, search, download
+│   ├── cli/
+│   │   └── bootstrap_super_admin.py # Safe idempotent Super Admin bootstrap CLI command
 │   ├── infrastructure/
 │   │   ├── db/
 │   │   │   ├── session.py        # Async SQLAlchemy 2.0 engine & session factory
-│   │   │   ├── orm_models.py     # PostgreSQL 16 ORM mappings
-│   │   │   └── repositories/     # Scoped repositories for users, groups, folders, docs, tags, audit
+│   │   │   ├── orm_models.py     # PostgreSQL 16 ORM mappings (13 tables across 11 schema groups)
+│   │   │   └── repositories/     # Scoped repositories (user_group, folder_permission, document, system_tag, audit)
 │   │   ├── storage/
 │   │   │   └── local_isolated.py # LocalIsolatedStorageBackend (non-webroot, UUID-sharded, atomic)
 │   │   ├── auth/
@@ -193,9 +200,10 @@ backend/
 │   │   └── logging_redaction.py  # Structured log scrubber (zero tokens/secrets/payloads)
 │   └── api/
 │       ├── deps.py               # Auth dependency, ActorContext, access_path tagging
-│       ├── errors.py             # Standard ErrorResponse & zero-leakage HTTP exception handlers
+│       ├── errors.py             # Standard ErrorResponse & deterministic 404/403 zero-leakage handlers
 │       └── v1/
 │           ├── router.py         # /api/v1 router assembly
+│           ├── schemas_*.py      # Pydantic v2 schemas (identity_groups, folders, documents)
 │           ├── health.py
 │           ├── identity.py       # /me (+ non-prod dev issuer route mounted only when non-prod)
 │           ├── admin_users.py
@@ -235,6 +243,8 @@ deploy/
 ├── docker-compose.yml            # Isolated edge_net + internal_net (internal: true), non-root services
 ├── backend.Dockerfile            # Non-root Python 3.12 + libmagic runtime
 ├── frontend.Dockerfile           # Multi-stage Vite build -> non-root static bundle
+├── postgres/
+│   └── init-roles.sql            # Migration/Admin DB role vs least-privilege Runtime DB role grants
 └── nginx/
     └── nginx.conf                # Reverse proxy (/ -> SPA, /api/v1 -> FastAPI; zero storage exposure)
 ```

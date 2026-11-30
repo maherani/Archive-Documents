@@ -89,6 +89,8 @@ paths:
           $ref: "#/components/responses/UnauthorizedError"
         "403":
           $ref: "#/components/responses/ForbiddenError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
     post:
       tags: [AdminUsersAndGroups]
       summary: Create/register an enterprise user mapping (Super Admin only; zero passwords stored)
@@ -114,6 +116,8 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/users/{user_id}:
     get:
       tags: [AdminUsersAndGroups]
@@ -133,6 +137,8 @@ paths:
           $ref: "#/components/responses/ForbiddenError"
         "404":
           $ref: "#/components/responses/NotFoundError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
     patch:
       tags: [AdminUsersAndGroups]
       summary: Update user display metadata, active status, or Super Admin flag (Super Admin only)
@@ -160,6 +166,8 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/groups:
     get:
       tags: [AdminUsersAndGroups]
@@ -178,6 +186,8 @@ paths:
           $ref: "#/components/responses/UnauthorizedError"
         "403":
           $ref: "#/components/responses/ForbiddenError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
     post:
       tags: [AdminUsersAndGroups]
       summary: Create a user group (Super Admin only)
@@ -203,6 +213,8 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/groups/{group_id}:
     get:
       tags: [AdminUsersAndGroups]
@@ -222,6 +234,8 @@ paths:
           $ref: "#/components/responses/ForbiddenError"
         "404":
           $ref: "#/components/responses/NotFoundError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
     patch:
       tags: [AdminUsersAndGroups]
       summary: Rename a group (Super Admin only)
@@ -249,6 +263,8 @@ paths:
         "409":
           $ref: "#/components/responses/ConflictError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/groups/{group_id}/admin:
     put:
       tags: [AdminUsersAndGroups]
@@ -280,6 +296,8 @@ paths:
         "404":
           $ref: "#/components/responses/NotFoundError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/groups/{group_id}/members:
     post:
       tags: [AdminUsersAndGroups]
@@ -313,6 +331,8 @@ paths:
         "409":
           $ref: "#/components/responses/ConflictError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/groups/{group_id}/members/{user_id}:
     delete:
       tags: [AdminUsersAndGroups]
@@ -332,6 +352,8 @@ paths:
         "409":
           $ref: "#/components/responses/ConflictError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /group-admin/groups/{group_id}/members:
     get:
       tags: [GroupAdminOversight]
@@ -352,6 +374,8 @@ paths:
         "404":
           $ref: "#/components/responses/NotFoundError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /group-admin/groups/{group_id}/activity:
     get:
       tags: [GroupAdminOversight]
@@ -408,6 +432,8 @@ paths:
         "404":
           $ref: "#/components/responses/NotFoundError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /folders:
     get:
       tags: [Folders]
@@ -479,6 +505,8 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/folders/{folder_id}:
     patch:
       tags: [Folders]
@@ -509,6 +537,8 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /folder-requests:
     get:
       tags: [FolderRequests]
@@ -532,6 +562,8 @@ paths:
           $ref: "#/components/responses/UnauthorizedError"
         "403":
           $ref: "#/components/responses/ForbiddenError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
     post:
       tags: [FolderRequests]
       summary: Submit a folder creation request (Group Admin only; parent_folder_id MUST be accessible to administered group, never root)
@@ -559,6 +591,8 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/folder-requests/{request_id}/approve:
     post:
       tags: [FolderRequests]
@@ -596,6 +630,8 @@ paths:
         "409":
           $ref: "#/components/responses/ConflictError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/folder-requests/{request_id}/reject:
     post:
       tags: [FolderRequests]
@@ -630,6 +666,8 @@ paths:
         "409":
           $ref: "#/components/responses/ConflictError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/folders/{folder_id}/permissions:
     get:
       tags: [FolderPermissions]
@@ -656,6 +694,8 @@ paths:
         "404":
           $ref: "#/components/responses/NotFoundError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /admin/folders/{folder_id}/permissions/{group_id}:
     put:
       tags: [FolderPermissions]
@@ -686,6 +726,8 @@ paths:
           $ref: "#/components/responses/ForbiddenError"
         "404":
           $ref: "#/components/responses/NotFoundError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
     delete:
       tags: [FolderPermissions]
       summary: Revoke explicit group permission on a folder (Super Admin only)
@@ -702,6 +744,8 @@ paths:
         "404":
           $ref: "#/components/responses/NotFoundError"
 
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
   /folders/{folder_id}/documents:
     post:
       tags: [Documents]
@@ -753,6 +797,8 @@ paths:
                 $ref: "#/components/schemas/DocumentResponse"
         "401":
           $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
         "404":
           $ref: "#/components/responses/NotFoundError"
         "413":
@@ -947,6 +993,8 @@ paths:
                 $ref: "#/components/schemas/DocumentVersionResponse"
         "401":
           $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
         "404":
           $ref: "#/components/responses/NotFoundError"
         "409":
@@ -1030,6 +1078,36 @@ paths:
           $ref: "#/components/responses/NotFoundError"
         "500":
           $ref: "#/components/responses/IntegrityFailureError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /admin/documents/{document_id}/move:
+    patch:
+      tags: [Documents]
+      summary: Move a document to another folder and atomically recalculate its hierarchical System Tags (Super Admin only; FR-028)
+      parameters:
+        - $ref: "#/components/parameters/DocumentIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentMoveRequest"
+      responses:
+        "200":
+          description: Document moved to target folder and System Tags recalculated atomically
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
         "503":
           $ref: "#/components/responses/AuditUnavailableError"
 
@@ -1161,13 +1239,13 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     ForbiddenError:
-      description: Actor lacks role permission for administrative action
+      description: Actor already holds authorized visibility on the target resource but lacks permission for the requested action (e.g., READ-only user attempting upload/versioning or non-uploader WRITE user editing metadata), or non-Super-Admin calling /admin/*
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     NotFoundError:
-      description: Resource does not exist or actor is unauthorized (indistinguishable for zero existence leakage)
+      description: Resource does not exist or actor has zero authorized visibility on the target resource/group (including non-Group-Admin calling /group-admin/groups/{id}/*; indistinguishable for zero existence leakage)
       content:
         application/json:
           schema:
@@ -1532,6 +1610,15 @@ components:
         description:
           type: ["string", "null"]
           maxLength: 4000
+
+    DocumentMoveRequest:
+      type: object
+      required: [target_folder_id]
+      properties:
+        target_folder_id:
+          type: string
+          format: uuid
+          description: Destination folder UUID (updates documents.folder_id and recalculates document_system_tags)
 
     DocumentVersionResponse:
       type: object
