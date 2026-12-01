@@ -1,0 +1,25 @@
+# Exclude version control, local environments, secrets, and non-runtime files from Docker builds
+.git/
+.gitignore
+.dockerignore
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+node_modules/
+frontend/dist/
+coverage/
+.env
+.env.*
+deploy/.env
+deploy/.env.*
+*.pem
+*.key
+*.log
+specs/
+.specify/
+.agents/
+PROJECT_STATE.md
