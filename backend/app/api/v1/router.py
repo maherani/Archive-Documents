@@ -1,10 +1,19 @@
-"""Top-level `/api/v1` router assembly (T024, T035, T036)."""
+"""Top-level `/api/v1` router assembly (T024, T035, T036, T043)."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.v1 import admin_groups, admin_users, group_admin, health, identity
+from app.api.v1 import (
+    admin_groups,
+    admin_users,
+    folder_requests,
+    folders,
+    group_admin,
+    health,
+    identity,
+    permissions,
+)
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health.router)
@@ -12,3 +21,6 @@ api_v1_router.include_router(identity.router)
 api_v1_router.include_router(admin_users.router)
 api_v1_router.include_router(admin_groups.router)
 api_v1_router.include_router(group_admin.router)
+api_v1_router.include_router(folders.router)
+api_v1_router.include_router(folder_requests.router)
+api_v1_router.include_router(permissions.router)
