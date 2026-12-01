@@ -8,18 +8,21 @@ Integration tests require a live PostgreSQL 16 instance configured via environme
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
+import httpx
 import pytest
 import pytest_asyncio
 from app.application.audit_service import AuditService
+from app.application.bootstrap_service import BootstrapService
 from app.config import Settings
 from app.domain.authorization import AuthorizationService
 from app.infrastructure.auth.dev_issuer import DevLocalJwtIssuer
 from app.infrastructure.auth.oidc_verifier import OidcJwtTokenVerifier
 from app.infrastructure.db.session import DatabaseSessionManager
 from app.infrastructure.storage.local_isolated import LocalIsolatedStorageBackend
+from app.main import create_app
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -148,3 +151,62 @@ def audit_service(runtime_db_manager: DatabaseSessionManager) -> AuditService:
 def authz_service() -> AuthorizationService:
     """Return a server-side Default Deny AuthorizationService."""
     return AuthorizationService()
+
+
+@pytest.fixture
+def auth_headers(dev_jwt_issuer: DevLocalJwtIssuer) -> Callable[..., dict[str, str]]:
+    """Build Authorization Bearer headers signed by the isolated test RS256 issuer."""
+
+    def _make(
+        subject: str,
+        *,
+        ttl_seconds: int = 3600,
+        access_path: str | None = None,
+    ) -> dict[str, str]:
+        token = dev_jwt_issuer.issue_token(subject=subject, ttl_seconds=ttl_seconds)
+        headers = {"Authorization": f"Bearer {token}"}
+        if access_path is not None:
+            headers["X-Access-Path"] = access_path
+        return headers
+
+    return _make
+
+
+@pytest_asyncio.fixture
+async def seeded_super_admin_subject(
+    clean_db: None,
+    runtime_db_manager: DatabaseSessionManager,
+    audit_service: AuditService,
+    test_settings: Settings,
+) -> str:
+    """Bootstrap an initial Super Admin via BootstrapService and return its OIDC `sub`."""
+    bootstrap = BootstrapService(audit_service)
+    async with runtime_db_manager.session() as session:
+        result = await bootstrap.ensure_initial_super_admin(
+            session,
+            external_subject=test_settings.bootstrap_super_admin_subject,
+            username=test_settings.bootstrap_super_admin_username,
+            display_name=test_settings.bootstrap_super_admin_display_name,
+        )
+    return result.external_subject
+
+
+@pytest_asyncio.fixture
+async def api_client(
+    clean_db: None,
+    test_settings: Settings,
+    dev_jwt_issuer: DevLocalJwtIssuer,
+    token_verifier: OidcJwtTokenVerifier,
+    local_storage: LocalIsolatedStorageBackend,
+) -> AsyncIterator[httpx.AsyncClient]:
+    """Provide an HTTPX AsyncClient wired to the full FastAPI lifespan and Runtime DB role."""
+    application = create_app(
+        settings=test_settings,
+        token_verifier=token_verifier,
+        dev_jwt_issuer=dev_jwt_issuer,
+        storage_backend=local_storage,
+    )
+    async with application.router.lifespan_context(application):
+        transport = httpx.ASGITransport(app=application)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            yield client
