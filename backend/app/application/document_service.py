@@ -32,6 +32,7 @@ from app.api.errors import (
     VersionConflictError,
 )
 from app.application.audit_service import AuditSafeDetails, AuditService
+from app.application.system_tag_service import SystemTagService
 from app.domain.authorization import AuthorizationService, InvisibleResourceError
 from app.domain.jalali import CalendarKind, parse_document_date
 from app.domain.models import (
@@ -115,6 +116,7 @@ class DocumentService:
         max_upload_size_bytes: int,
         doc_repo: DocumentRepository | None = None,
         folder_repo: FolderRepository | None = None,
+        system_tag_service: SystemTagService | None = None,
     ) -> None:
         self._audit = audit_service
         self._authz = authz_service
@@ -123,6 +125,7 @@ class DocumentService:
         self._max_upload_size_bytes = max_upload_size_bytes
         self._docs = doc_repo or DocumentRepository()
         self._folders = folder_repo or FolderRepository()
+        self._system_tags = system_tag_service or SystemTagService(audit_service=audit_service)
 
     # ------------------------------------------------------------------
     # Atomic Document Upload (Version 1)
@@ -277,6 +280,7 @@ class DocumentService:
             await self._docs.create_document_and_initial_version(
                 session, document=document, version=version
             )
+            await self._system_tags.tag_new_document(session, document_id=doc_id)
             await self._audit.record_in_transaction(
                 session,
                 actor=actor,
@@ -767,4 +771,83 @@ class DocumentService:
             stream=verified_stream,
             version=version,
             content_disposition=build_content_disposition(version.original_filename),
+        )
+
+    # ------------------------------------------------------------------
+    # Super Admin Single-Document Move & Atomic Re-Tagging (FR-028, F1)
+    # ------------------------------------------------------------------
+    async def move_document(
+        self,
+        session: AsyncSession,
+        actor: ActorContext,
+        *,
+        document_id: UUID,
+        target_folder_id: UUID,
+    ) -> AuthorizedDocumentRow:
+        """Move a document to another folder and atomically recalculate its System Tags.
+
+        Strictly Super Admin only (`403 FORBIDDEN` for non-Super-Admin actors with `AUTHZ_DENIED`
+        audit log). Records both `DOCUMENT_MOVE` and `FOLDER_RETAG` with consistent
+        `scope_folder_id = target_folder_id` inside the same ACID transaction.
+        """
+        await self._authz.require_super_admin(
+            actor,
+            denied_action="ADMIN_DOCUMENT_MOVE",
+            audit_service=self._audit,
+            target_type=AuditTargetType.DOCUMENT,
+            target_id=document_id,
+        )
+
+        doc = await self._docs.get_by_id_for_update(session, document_id)
+        if doc is None:
+            raise AppHttpError(
+                status_code=404,
+                code="NOT_FOUND",
+                message="Document not found.",
+            )
+
+        target_folder = await self._folders.get_by_id(session, target_folder_id)
+        if target_folder is None:
+            raise AppHttpError(
+                status_code=404,
+                code="NOT_FOUND",
+                message="Target folder not found.",
+            )
+
+        source_folder_id = doc.folder_id
+        doc.folder_id = target_folder.id
+        doc.updated_at = datetime.now(tz=UTC)
+        await session.flush()
+
+        await self._audit.record_in_transaction(
+            session,
+            actor=actor,
+            action_type=AuditActionType.DOCUMENT_MOVE,
+            outcome=AuditOutcome.SUCCESS,
+            reason_code="OK",
+            target_type=AuditTargetType.DOCUMENT,
+            target_id=doc.id,
+            secondary_target_id=target_folder.id,
+            scope_folder_id=target_folder.id,
+            safe_details=AuditSafeDetails(
+                source_folder_id=str(source_folder_id),
+                target_folder_id=str(target_folder.id),
+            ),
+        )
+        await self._system_tags.sync_after_document_move(
+            session,
+            actor=actor,
+            document_id=doc.id,
+            source_folder_id=source_folder_id,
+            target_folder_id=target_folder.id,
+        )
+
+        await session.commit()
+        await session.refresh(doc)
+
+        tags_map = await self._docs.get_system_tags_map(session, [doc.id])
+        return AuthorizedDocumentRow(
+            document=doc,
+            effective_permission=EffectivePermission.ADMIN,
+            system_tags=tags_map.get(doc.id, []),
         )

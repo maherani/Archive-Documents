@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import AppHttpError
 from app.application.audit_service import AuditSafeDetails, AuditService
+from app.application.system_tag_service import SystemTagService
 from app.domain.authorization import (
     AuthorizationService,
     ForbiddenAccessError,
@@ -61,10 +62,12 @@ class FolderService:
         audit_service: AuditService,
         authz_service: AuthorizationService,
         folder_repo: FolderRepository | None = None,
+        system_tag_service: SystemTagService | None = None,
     ) -> None:
         self._audit = audit_service
         self._authz = authz_service
         self._folders = folder_repo or FolderRepository()
+        self._system_tags = system_tag_service or SystemTagService(audit_service=audit_service)
 
     # ------------------------------------------------------------------
     # Authorized Folder Listing & Inspection (Zero Existence Leakage)
@@ -219,6 +222,7 @@ class FolderService:
             source_request_id=None,
         )
         await self._folders.create_folder_with_closure(session, folder)
+        await self._system_tags.tag_new_folder(session, folder=folder)
 
         await self._audit.record_in_transaction(
             session,
@@ -309,8 +313,9 @@ class FolderService:
         folder.updated_at = datetime.now(tz=UTC)
         await session.flush()
 
+        moved_descendant_ids: list[UUID] = []
         if is_moving:
-            await self._folders.move_subtree_closure(
+            moved_descendant_ids = await self._folders.move_subtree_closure(
                 session,
                 folder_id=folder.id,
                 new_parent_id=new_parent_id,
@@ -344,6 +349,18 @@ class FolderService:
                     source_folder_id=str(old_parent_id) if old_parent_id else None,
                     target_folder_id=str(new_parent_id) if new_parent_id else None,
                 ),
+            )
+
+        if is_renaming or is_moving:
+            await self._system_tags.sync_after_folder_update(
+                session,
+                actor=actor,
+                folder=folder,
+                is_renaming=is_renaming,
+                is_moving=is_moving,
+                old_name=old_name,
+                old_parent_id=old_parent_id,
+                moved_descendant_ids=moved_descendant_ids,
             )
 
         await session.commit()
@@ -572,6 +589,7 @@ class FolderService:
             source_request_id=req.id,
         )
         await self._folders.create_folder_with_closure(session, folder)
+        await self._system_tags.tag_new_folder(session, folder=folder)
 
         req.approved_name = final_name
         req.approved_name_normalized = final_norm

@@ -26,6 +26,7 @@ from app.api.deps import (
 )
 from app.api.v1.schemas_documents import (
     DocumentMetadataUpdateRequest,
+    DocumentMoveRequest,
     DocumentResponse,
     DocumentVersionListResponse,
     DocumentVersionResponse,
@@ -314,3 +315,30 @@ async def download_historical_version(
             "Content-Length": str(verified.version.size_bytes),
         },
     )
+
+
+@router.patch("/admin/documents/{document_id}/move", response_model=DocumentResponse)
+async def move_document(
+    document_id: UUID,
+    payload: DocumentMoveRequest,
+    request: Request,
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    authz_service: Annotated[AuthorizationService, Depends(get_authorization_service)],
+    storage_backend: Annotated[StorageBackend, Depends(get_storage_backend)],
+) -> DocumentResponse:
+    """Move a document to another folder and recalculate System Tags (Super Admin only)."""
+    service = _build_document_service(
+        request,
+        audit_service=audit_service,
+        authz_service=authz_service,
+        storage_backend=storage_backend,
+    )
+    row = await service.move_document(
+        session,
+        actor,
+        document_id=document_id,
+        target_folder_id=payload.target_folder_id,
+    )
+    return _to_document_response(row)

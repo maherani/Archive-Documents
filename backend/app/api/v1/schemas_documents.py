@@ -46,6 +46,14 @@ class DocumentMetadataUpdateRequest(BaseModel):
         return _require_non_blank(value, "document_source")
 
 
+class DocumentMoveRequest(BaseModel):
+    """Super Admin single-document move payload (`extra="forbid"`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_folder_id: UUID
+
+
 class DocumentVersionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
