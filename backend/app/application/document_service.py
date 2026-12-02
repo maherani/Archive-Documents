@@ -34,7 +34,7 @@ from app.api.errors import (
 from app.application.audit_service import AuditSafeDetails, AuditService
 from app.application.system_tag_service import SystemTagService
 from app.domain.authorization import AuthorizationService, InvisibleResourceError
-from app.domain.jalali import CalendarKind, parse_document_date
+from app.domain.jalali import CalendarKind, parse_date_range, parse_document_date
 from app.domain.models import (
     ActorContext,
     AuditActionType,
@@ -45,7 +45,7 @@ from app.domain.models import (
     EffectivePermission,
     PermissionLevel,
 )
-from app.domain.normalization import normalize_fa, normalize_optional_fa
+from app.domain.normalization import normalize_fa, normalize_optional_fa, normalize_tag_list
 from app.domain.ports.storage import (
     BlobNotFoundError,
     IntegrityVerificationError,
@@ -55,7 +55,10 @@ from app.domain.ports.storage import (
 )
 from app.infrastructure.content_inspection import ContentInspector, DisallowedContentTypeError
 from app.infrastructure.db.orm_models import DocumentORM, DocumentVersionORM
-from app.infrastructure.db.repositories.document_repo import DocumentRepository
+from app.infrastructure.db.repositories.document_repo import (
+    DocumentRepository,
+    DocumentSearchFilter,
+)
 from app.infrastructure.db.repositories.folder_permission_repo import FolderRepository
 
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -850,4 +853,99 @@ class DocumentService:
             document=doc,
             effective_permission=EffectivePermission.ADMIN,
             system_tags=tags_map.get(doc.id, []),
+        )
+
+    # ------------------------------------------------------------------
+    # Authorized Document Listing & Multi-Tag / Metadata Search (FR-029, FR-030)
+    # ------------------------------------------------------------------
+    async def list_and_search_documents(
+        self,
+        session: AsyncSession,
+        actor: ActorContext,
+        *,
+        folder_id: UUID | None = None,
+        include_subfolders: bool = True,
+        tags: list[str] | None = None,
+        document_number: str | None = None,
+        document_source: str | None = None,
+        classification_level: ClassificationLevel | None = None,
+        description: str | None = None,
+        document_date_from: str | None = None,
+        document_date_to: str | None = None,
+        date_calendar: CalendarKind = "gregorian",
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[AuthorizedDocumentRow], int]:
+        """List and search strictly authorized documents with logical AND tags & Jalali ranges."""
+        if not actor.is_authenticated or actor.user_id is None:
+            raise AppHttpError(status_code=401, code="UNAUTHORIZED", message="Unauthenticated")
+
+        parsed_from, parsed_to = parse_date_range(
+            document_date_from,
+            document_date_to,
+            calendar=date_calendar,
+        )
+        normalized_tags = normalize_tag_list(tags) if tags else []
+        criteria = DocumentSearchFilter(
+            folder_id=folder_id,
+            include_subfolders=include_subfolders,
+            normalized_tags=tuple(normalized_tags),
+            document_number_norm=normalize_optional_fa(document_number),
+            document_source_norm=normalize_optional_fa(document_source),
+            classification_level=(
+                classification_level.value if classification_level is not None else None
+            ),
+            description_norm=normalize_optional_fa(description),
+            date_from=parsed_from,
+            date_to=parsed_to,
+        )
+
+        if actor.is_super_admin:
+            raw_rows, total_items = await self._docs.search_for_super_admin(
+                session,
+                criteria=criteria,
+                page=page,
+                page_size=page_size,
+            )
+        else:
+            raw_rows, total_items = await self._docs.search_authorized_for_user(
+                session,
+                user_id=actor.user_id,
+                criteria=criteria,
+                page=page,
+                page_size=page_size,
+            )
+
+        scope_folder_id: UUID | None = None
+        if folder_id is not None and await self._folders.get_by_id(session, folder_id) is not None:
+            scope_folder_id = folder_id
+
+        await self._audit.record_and_commit(
+            actor=actor,
+            action_type=AuditActionType.DOCUMENT_LIST_SEARCH,
+            outcome=AuditOutcome.SUCCESS,
+            reason_code="OK",
+            target_type=AuditTargetType.DOCUMENT,
+            target_id=None,
+            scope_folder_id=scope_folder_id,
+            safe_details=AuditSafeDetails(
+                result_count=len(raw_rows),
+                filter_tags=normalized_tags if normalized_tags else None,
+                classification_level=(
+                    classification_level.value if classification_level is not None else None
+                ),
+                detail_note="Authorized document search/listing",
+            ),
+        )
+
+        return (
+            [
+                AuthorizedDocumentRow(
+                    document=doc,
+                    effective_permission=eff,
+                    system_tags=doc_tags,
+                )
+                for doc, eff, doc_tags in raw_rows
+            ],
+            total_items,
         )

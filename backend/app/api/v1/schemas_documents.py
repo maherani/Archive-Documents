@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.api.v1.schemas_identity_groups import PaginationMeta
 from app.domain.jalali import CalendarKind
 from app.domain.models import ClassificationLevel
 
@@ -88,3 +89,8 @@ class DocumentResponse(BaseModel):
     effective_permission: Literal["READ", "WRITE", "ADMIN"]
     created_at: datetime
     updated_at: datetime
+
+
+class PaginatedDocuments(BaseModel):
+    items: list[DocumentResponse]
+    pagination: PaginationMeta

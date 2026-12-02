@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,7 +30,9 @@ from app.api.v1.schemas_documents import (
     DocumentResponse,
     DocumentVersionListResponse,
     DocumentVersionResponse,
+    PaginatedDocuments,
 )
+from app.api.v1.schemas_identity_groups import PaginationMeta
 from app.application.audit_service import AuditService
 from app.application.document_service import AuthorizedDocumentRow, DocumentService
 from app.config import Settings
@@ -140,6 +142,56 @@ async def upload_document(
         description=description,
     )
     return _to_document_response(row)
+
+
+@router.get("/documents", response_model=PaginatedDocuments)
+async def list_and_search_documents(
+    request: Request,
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    authz_service: Annotated[AuthorizationService, Depends(get_authorization_service)],
+    storage_backend: Annotated[StorageBackend, Depends(get_storage_backend)],
+    folder_id: Annotated[UUID | None, Query()] = None,
+    include_subfolders: Annotated[bool, Query()] = True,
+    tags: Annotated[list[str] | None, Query()] = None,
+    document_number: Annotated[str | None, Query()] = None,
+    document_source: Annotated[str | None, Query()] = None,
+    classification_level: Annotated[ClassificationLevel | None, Query()] = None,
+    description: Annotated[str | None, Query()] = None,
+    document_date_from: Annotated[str | None, Query()] = None,
+    document_date_to: Annotated[str | None, Query()] = None,
+    date_calendar: Annotated[CalendarKind, Query()] = "gregorian",
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> PaginatedDocuments:
+    """List and search strictly authorized documents across System Tags (AND) and metadata."""
+    service = _build_document_service(
+        request,
+        audit_service=audit_service,
+        authz_service=authz_service,
+        storage_backend=storage_backend,
+    )
+    rows, total_items = await service.list_and_search_documents(
+        session,
+        actor,
+        folder_id=folder_id,
+        include_subfolders=include_subfolders,
+        tags=tags,
+        document_number=document_number,
+        document_source=document_source,
+        classification_level=classification_level,
+        description=description,
+        document_date_from=document_date_from,
+        document_date_to=document_date_to,
+        date_calendar=date_calendar,
+        page=page,
+        page_size=page_size,
+    )
+    return PaginatedDocuments(
+        items=[_to_document_response(r) for r in rows],
+        pagination=PaginationMeta.build(page=page, page_size=page_size, total_items=total_items),
+    )
 
 
 @router.get("/documents/{document_id}", response_model=DocumentResponse)
