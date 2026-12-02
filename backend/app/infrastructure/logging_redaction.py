@@ -122,13 +122,6 @@ class SensitiveDataRedactionFilter(logging.Filter):
         self._extra_secrets = tuple(sorted(merged, key=len, reverse=True))
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, (bytes, bytearray, memoryview)):
-            record.msg = REDACTED_BINARY
-        elif isinstance(record.msg, str):
-            record.msg = redact_string(record.msg, extra_secrets=self._extra_secrets)
-        elif isinstance(record.msg, Mapping):
-            record.msg = redact_mapping(record.msg, extra_secrets=self._extra_secrets)
-
         if record.args:
             if isinstance(record.args, Mapping):
                 record.args = redact_mapping(record.args, extra_secrets=self._extra_secrets)
@@ -138,6 +131,21 @@ class SensitiveDataRedactionFilter(logging.Filter):
                 )
             else:
                 record.args = redact_value(record.args, extra_secrets=self._extra_secrets)
+
+        if isinstance(record.msg, (bytes, bytearray, memoryview)):
+            record.msg = REDACTED_BINARY
+        elif isinstance(record.msg, str):
+            if record.args:
+                try:
+                    formatted = record.msg % record.args
+                    record.msg = redact_string(formatted, extra_secrets=self._extra_secrets)
+                    record.args = ()
+                except (TypeError, ValueError):
+                    record.msg = redact_string(record.msg, extra_secrets=self._extra_secrets)
+            else:
+                record.msg = redact_string(record.msg, extra_secrets=self._extra_secrets)
+        elif isinstance(record.msg, Mapping):
+            record.msg = redact_mapping(record.msg, extra_secrets=self._extra_secrets)
 
         # Scrub structured extras attached directly to LogRecord
         standard_attrs = {
