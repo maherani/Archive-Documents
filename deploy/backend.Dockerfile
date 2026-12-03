@@ -26,8 +26,9 @@ RUN pip install --upgrade pip \
     && pip install --no-cache-dir . \
     && chown -R 10001:10001 /app
 
-# Copy Alembic configuration and migrations when present
-COPY backend/alembic /app/alembic
+# Copy Alembic configuration and migrations with proper ownership for UID 10001
+COPY --chown=10001:10001 backend/alembic.ini /app/alembic.ini
+COPY --chown=10001:10001 backend/alembic /app/alembic
 
 USER 10001:10001
 

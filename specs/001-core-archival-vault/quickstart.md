@@ -27,26 +27,31 @@ services**.
    ```
 2. Populate local development values in `deploy/.env` (never commit `deploy/.env` to Git):
    - `APP_ENV=development`
-   - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL`
+   - `POSTGRES_DB`, `POSTGRES_MIGRATION_USER`, `POSTGRES_MIGRATION_PASSWORD`, `POSTGRES_RUNTIME_USER`, `POSTGRES_RUNTIME_PASSWORD`, `DATABASE_MIGRATION_URL`, and `DATABASE_URL`
+   - **Password safety note**: Avoid URL/Compose-breaking special characters (`@`, `:`, `/`, `?`, `#`, `%`, `$`) in PostgreSQL passwords because they are embedded directly in `DATABASE_URL` / `DATABASE_MIGRATION_URL`.
+   - Wrap any value containing spaces in double quotes (e.g., `BOOTSTRAP_SUPER_ADMIN_DISPLAY_NAME="System Administrator"`).
    - `STORAGE_BACKEND=local_isolated` and `LOCAL_STORAGE_ROOT=/var/lib/archive-vault`
    - `MAX_UPLOAD_SIZE_BYTES=52428800` (50 MB default baseline)
    - `ALLOWED_CONTENT_TYPES=...` (default allowlist per [research.md](research.md))
    - `DEV_JWT_ISSUER_ENABLED=true` (strictly for local dev/test; refused at startup if `APP_ENV=production`)
    - `OIDC_ISSUER=http://dev-local-issuer.internal` and `OIDC_AUDIENCE=archive-documents`
+   - `BOOTSTRAP_SUPER_ADMIN_SUBJECT` (initial external OIDC `sub`, e.g., `super-admin-1`), `BOOTSTRAP_SUPER_ADMIN_USERNAME`, and `BOOTSTRAP_SUPER_ADMIN_DISPLAY_NAME="System Administrator"`
 
 ---
 
 ## 3. Launch Isolated Local Stack
 
+Always pass `--env-file deploy/.env` to Docker Compose (no `source deploy/.env` is required on the host shell):
+
 ```bash
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up --build -d
 ```
 
-Verify container health and run Alembic migrations (including the PostgreSQL `audit_logs`
-immutability trigger):
+Run Alembic migrations directly inside the `backend` container (`/app/alembic.ini` and `/app/alembic` are baked into the image for UID `10001`), bootstrap the initial Super Admin idempotently, and verify container health:
 
 ```bash
-docker compose -f deploy/docker-compose.yml exec backend alembic upgrade head
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec backend alembic upgrade head
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec backend python -m app.cli.bootstrap_super_admin
 curl -fsS http://localhost:8080/api/v1/health
 ```
 
@@ -62,7 +67,7 @@ Confirm that enabling the Dev/Test Local JWT Issuer in production causes immedia
 refusal:
 
 ```bash
-docker compose -f deploy/docker-compose.yml run --rm \
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm \
   -e APP_ENV=production \
   -e DEV_JWT_ISSUER_ENABLED=true \
   backend python -m app.main
@@ -75,9 +80,17 @@ HTTP listener binds.
 
 ## 5. End-to-End Validation Scenarios (API & UI)
 
-Issue signed RS256 development JWTs for test actors (`super_admin`, `group_admin_a`, `user_read_a`,
-`user_write_b`, `user_multi_ab`) via the dev-only local token helper (mounted strictly when
-`APP_ENV!=production` and verified through the production `OIDC / JWT` verification pipeline):
+Issue a genuine RS256 development JWT for the bootstrapped Super Admin (or any created test user `external_subject`) via the non-production-only local token helper (`POST /api/v1/dev/token`, strictly disabled with `404` when `APP_ENV=production` and verified through the exact production `OIDC / JWT` verification pipeline):
+
+```bash
+curl -fsS -X POST http://localhost:8080/api/v1/dev/token \
+  -H "Content-Type: application/json" \
+  -d '{"subject":"super-admin-1","ttl_seconds":28800}'
+```
+
+Copy the returned `access_token` value (without the `Bearer ` prefix) into the login input at `http://localhost:8080/` to enter the Persian RTL Super Admin & Vault panel. Because the development RS256 keypair is ephemeral in container memory, re-run the command above if the `backend` container restarts.
+
+Using RS256 tokens for test actors (`super_admin`, `group_admin_a`, `user_read_a`, `user_write_b`, `user_multi_ab`), verify:
 
 1. **Identity Boundary & Default Deny (`FR-001`, `FR-016`)**:
    - Call `GET /api/v1/documents` without a bearer token → `401 Unauthorized` + `AUTH_FAILURE` row in `audit_logs`.

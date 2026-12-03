@@ -3,8 +3,8 @@ FROM node:20-alpine AS builder
 
 WORKDIR /build
 
-COPY frontend/package.json frontend/tsconfig.json frontend/vite.config.ts frontend/tailwind.config.ts frontend/postcss.config.js frontend/index.html ./
-RUN npm install --no-audit --no-fund
+COPY frontend/package.json frontend/package-lock.json frontend/tsconfig.json frontend/vite.config.ts frontend/tailwind.config.ts frontend/postcss.config.js frontend/index.html ./
+RUN npm ci --no-audit --no-fund
 
 COPY frontend/src ./src
 RUN npm run build
