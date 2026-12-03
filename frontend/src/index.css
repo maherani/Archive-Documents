@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    direction: rtl;
+    font-family: "Vazirmatn", "Tahoma", system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-cell {
+  font-variant-numeric: tabular-nums;
+}

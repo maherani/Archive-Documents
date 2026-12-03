@@ -1,6 +1,33 @@
+# Python
 .venv/
+venv/
 __pycache__/
 *.py[cod]
-.env
+*.egg-info/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+coverage/
+.coverage
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/coverage/
+
+# Runtime Secrets & Local Environment Files (NEVER commit real secrets)
+.env
+.env.*
+deploy/.env
+deploy/.env.*
+!.env.example
+!deploy/.env.example
+*.pem
+*.key
+
+# Logs & OS Artifacts
+*.log
+*.tmp
+*.swp
 .DS_Store
+Thumbs.db

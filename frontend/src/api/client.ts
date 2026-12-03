@@ -1,0 +1,673 @@
+/**
+ * Typed HTTP client for Archive-Documents `/api/v1` endpoints (T060).
+ *
+ * Security boundaries:
+ * - Zero hardcoded secrets, credentials, or tokens.
+ * - Attaches caller-provided Bearer JWT and `X-Access-Path: UI_API`.
+ * - Maps canonical API error responses (`401`, `403`, `404`, `409 VERSION_CONFLICT`, `413`,
+ *   `415`, `422`, `500 INTEGRITY_VERIFICATION_FAILED`, `503 AUDIT_UNAVAILABLE`) to typed errors.
+ */
+
+export type ClassificationLevel = "PUBLIC" | "INTERNAL" | "CONFIDENTIAL" | "RESTRICTED";
+export type PermissionLevel = "READ" | "WRITE";
+export type EffectivePermission = "READ" | "WRITE" | "ADMIN";
+export type FolderRequestStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type CalendarKind = "gregorian" | "jalali";
+
+export interface PaginationMeta {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  pagination: PaginationMeta;
+}
+
+export interface UserResponse {
+  id: string;
+  external_subject: string;
+  username: string;
+  display_name: string;
+  email: string | null;
+  is_super_admin: boolean;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface MeGroupSummary {
+  id: string;
+  name: string;
+  is_group_admin: boolean;
+}
+
+export interface MeResponse {
+  user: UserResponse;
+  groups: MeGroupSummary[];
+  administered_group_ids: string[];
+}
+
+export interface GroupResponse {
+  id: string;
+  name: string;
+  group_admin_user_id: string | null;
+  created_at: string;
+}
+
+export interface GroupMemberResponse {
+  user_id: string;
+  username: string;
+  display_name: string;
+  is_group_admin: boolean;
+  assigned_at: string;
+}
+
+export interface FolderResponse {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  system_tags: string[];
+  effective_permission: EffectivePermission;
+  created_at: string;
+}
+
+export interface FolderRequestResponse {
+  id: string;
+  group_id: string;
+  requested_by: string;
+  parent_folder_id: string;
+  proposed_name: string;
+  approved_name: string | null;
+  status: FolderRequestStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  decision_reason: string | null;
+  created_folder_id: string | null;
+  created_at: string;
+}
+
+export interface FolderPermissionResponse {
+  id: string;
+  group_id: string;
+  folder_id: string;
+  permission_level: PermissionLevel;
+  granted_by: string;
+  granted_at: string;
+}
+
+export interface DocumentResponse {
+  id: string;
+  folder_id: string;
+  document_number: string;
+  document_date: string;
+  document_date_jalali: string;
+  document_source: string;
+  classification_level: ClassificationLevel;
+  description: string | null;
+  current_version_number: number;
+  latest_version_id: string;
+  system_tags: string[];
+  uploaded_by: string;
+  effective_permission: EffectivePermission;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentVersionResponse {
+  id: string;
+  document_id: string;
+  version_number: number;
+  original_filename: string;
+  detected_content_type: string;
+  size_bytes: number;
+  sha256_digest: string;
+  uploaded_by: string;
+  created_at: string;
+}
+
+export interface AuditLogResponse {
+  id: string;
+  occurred_at: string;
+  actor_user_id: string | null;
+  actor_subject: string;
+  actor_role_context: string;
+  action_type: string;
+  target_type: string | null;
+  target_id: string | null;
+  secondary_target_id: string | null;
+  scope_folder_id: string | null;
+  access_path: "UI_API" | "PROGRAMMATIC_API" | "BACKGROUND_WORKER";
+  outcome: "SUCCESS" | "DENIED" | "FAILED";
+  reason_code: string;
+  safe_details: Record<string, unknown>;
+}
+
+export interface DocumentSearchParams {
+  folder_id?: string;
+  include_subfolders?: boolean;
+  tags?: string[];
+  document_number?: string;
+  document_source?: string;
+  classification_level?: ClassificationLevel | "";
+  description?: string;
+  document_date_from?: string;
+  document_date_to?: string;
+  date_calendar?: CalendarKind;
+  page?: number;
+  page_size?: number;
+}
+
+export interface DocumentUploadInput {
+  folder_id: string;
+  file: File;
+  document_number: string;
+  document_date: string;
+  document_date_calendar: CalendarKind;
+  document_source: string;
+  classification_level: ClassificationLevel;
+  description?: string;
+}
+
+export interface DocumentMetadataUpdateInput {
+  document_number?: string;
+  document_date?: string;
+  document_date_calendar?: CalendarKind;
+  document_source?: string;
+  classification_level?: ClassificationLevel;
+  description?: string | null;
+}
+
+interface RawErrorPayload {
+  code?: string;
+  message?: string;
+  request_id?: string;
+  expected_version?: number;
+  current_version?: number;
+}
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly requestId: string | undefined;
+  readonly expectedVersion: number | undefined;
+  readonly currentVersion: number | undefined;
+
+  constructor(params: {
+    status: number;
+    code: string;
+    message: string;
+    requestId?: string;
+    expectedVersion?: number;
+    currentVersion?: number;
+  }) {
+    super(params.message);
+    this.name = "ApiClientError";
+    this.status = params.status;
+    this.code = params.code;
+    this.requestId = params.requestId;
+    this.expectedVersion = params.expectedVersion;
+    this.currentVersion = params.currentVersion;
+  }
+
+  get persianMessage(): string {
+    if (this.status === 401) {
+      return "احراز هویت نامعتبر یا منقضی است. لطفاً توکن نشست معتبر ارائه دهید.";
+    }
+    if (this.status === 403) {
+      return "شما مجوز انجام این عملیات را ندارید.";
+    }
+    if (this.status === 404) {
+      return "منبع درخواستی یافت نشد یا در محدوده دسترسی شما نیست.";
+    }
+    if (this.status === 409 && this.code === "VERSION_CONFLICT") {
+      return (
+        `تعارض نسخه (VERSION_CONFLICT): نسخه مورد انتظار ` +
+        `${this.expectedVersion ?? "?"} با نسخه فعلی ${this.currentVersion ?? "?"} مطابقت ندارد. ` +
+        `لطفاً اطلاعات سند را تازه‌سازی کنید.`
+      );
+    }
+    if (this.status === 409) {
+      return `تعارض داده: ${this.message}`;
+    }
+    if (this.status === 413) {
+      return "حجم فایل از سقف مجاز سامانه بیشتر است.";
+    }
+    if (this.status === 415) {
+      return "قالب واقعی فایل در بازرسی محتوایی مجاز نیست.";
+    }
+    if (this.status === 422) {
+      return `خطای اعتبارسنجی ورودی: ${this.message}`;
+    }
+    if (this.status === 500 && this.code === "INTEGRITY_VERIFICATION_FAILED") {
+      return "خطای یکپارچگی فایل (SHA-256): تحویل فایل متوقف شد و در گزارش ممیزی ثبت گردید.";
+    }
+    if (this.status === 503 && this.code === "AUDIT_UNAVAILABLE") {
+      return "سرویس ثبت ممیزی در دسترس نیست؛ عملیات به‌صورت امن (Fail-Closed) متوقف شد.";
+    }
+    return this.message || "خطای غیرمنتظره در ارتباط با سرور رخ داد.";
+  }
+}
+
+export class ArchiveApiClient {
+  private readonly baseUrl: string;
+  private readonly getToken: () => string | null;
+
+  constructor(options: { baseUrl?: string; getToken: () => string | null }) {
+    this.baseUrl = (options.baseUrl ?? "/api/v1").replace(/\/+$/, "");
+    this.getToken = options.getToken;
+  }
+
+  private buildHeaders(extra?: Record<string, string>): Headers {
+    const headers = new Headers(extra);
+    headers.set("X-Access-Path", "UI_API");
+    const token = this.getToken()?.trim();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+    return headers;
+  }
+
+  private async requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = this.buildHeaders(
+      init.body && !(init.body instanceof FormData)
+        ? { "Content-Type": "application/json" }
+        : undefined,
+    );
+
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers,
+    });
+
+    if (!response.ok) {
+      let payload: RawErrorPayload = {};
+      try {
+        payload = (await response.json()) as RawErrorPayload;
+      } catch {
+        payload = {};
+      }
+      throw new ApiClientError({
+        status: response.status,
+        code: payload.code ?? `HTTP_${response.status}`,
+        message: payload.message ?? response.statusText,
+        requestId: payload.request_id,
+        expectedVersion: payload.expected_version,
+        currentVersion: payload.current_version,
+      });
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+    return (await response.json()) as T;
+  }
+
+  // Identity
+  getMe(): Promise<MeResponse> {
+    return this.requestJson<MeResponse>("/me");
+  }
+
+  // Folders
+  listFolders(params?: {
+    parent_id?: string;
+    page?: number;
+    page_size?: number;
+  }): Promise<PaginatedResponse<FolderResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.parent_id) qs.set("parent_id", params.parent_id);
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<PaginatedResponse<FolderResponse>>(`/folders${suffix}`);
+  }
+
+  getFolder(folderId: string): Promise<FolderResponse> {
+    return this.requestJson<FolderResponse>(`/folders/${folderId}`);
+  }
+
+  createFolderDirect(payload: {
+    name: string;
+    parent_id?: string | null;
+  }): Promise<FolderResponse> {
+    return this.requestJson<FolderResponse>("/admin/folders", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateFolder(
+    folderId: string,
+    payload: { name?: string; parent_id?: string | null },
+  ): Promise<FolderResponse> {
+    return this.requestJson<FolderResponse>(`/admin/folders/${folderId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // Folder Requests
+  listFolderRequests(params?: {
+    status?: FolderRequestStatus;
+    page?: number;
+    page_size?: number;
+  }): Promise<PaginatedResponse<FolderRequestResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<PaginatedResponse<FolderRequestResponse>>(`/folder-requests${suffix}`);
+  }
+
+  submitFolderRequest(payload: {
+    group_id: string;
+    parent_folder_id: string;
+    proposed_name: string;
+  }): Promise<FolderRequestResponse> {
+    return this.requestJson<FolderRequestResponse>("/folder-requests", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  approveFolderRequest(
+    requestId: string,
+    payload?: { approved_name?: string | null; decision_reason?: string | null },
+  ): Promise<FolderRequestResponse> {
+    return this.requestJson<FolderRequestResponse>(`/admin/folder-requests/${requestId}/approve`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    });
+  }
+
+  rejectFolderRequest(
+    requestId: string,
+    payload: { decision_reason: string },
+  ): Promise<FolderRequestResponse> {
+    return this.requestJson<FolderRequestResponse>(`/admin/folder-requests/${requestId}/reject`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // Folder Permissions
+  listFolderPermissions(folderId: string): Promise<{ items: FolderPermissionResponse[] }> {
+    return this.requestJson<{ items: FolderPermissionResponse[] }>(
+      `/admin/folders/${folderId}/permissions`,
+    );
+  }
+
+  setFolderPermission(
+    folderId: string,
+    groupId: string,
+    permissionLevel: PermissionLevel,
+  ): Promise<FolderPermissionResponse> {
+    return this.requestJson<FolderPermissionResponse>(
+      `/admin/folders/${folderId}/permissions/${groupId}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ permission_level: permissionLevel }),
+      },
+    );
+  }
+
+  revokeFolderPermission(folderId: string, groupId: string): Promise<void> {
+    return this.requestJson<void>(`/admin/folders/${folderId}/permissions/${groupId}`, {
+      method: "DELETE",
+    });
+  }
+
+  // Documents & Search
+  searchDocuments(params: DocumentSearchParams = {}): Promise<PaginatedResponse<DocumentResponse>> {
+    const qs = new URLSearchParams();
+    if (params.folder_id) qs.set("folder_id", params.folder_id);
+    if (params.include_subfolders !== undefined) {
+      qs.set("include_subfolders", String(params.include_subfolders));
+    }
+    if (params.tags) {
+      for (const tag of params.tags) {
+        if (tag.trim()) qs.append("tags", tag.trim());
+      }
+    }
+    if (params.document_number?.trim()) {
+      qs.set("document_number", params.document_number.trim());
+    }
+    if (params.document_source?.trim()) {
+      qs.set("document_source", params.document_source.trim());
+    }
+    if (params.classification_level) {
+      qs.set("classification_level", params.classification_level);
+    }
+    if (params.description?.trim()) {
+      qs.set("description", params.description.trim());
+    }
+    if (params.document_date_from?.trim()) {
+      qs.set("document_date_from", params.document_date_from.trim());
+    }
+    if (params.document_date_to?.trim()) {
+      qs.set("document_date_to", params.document_date_to.trim());
+    }
+    if (params.date_calendar) {
+      qs.set("date_calendar", params.date_calendar);
+    }
+    if (params.page) qs.set("page", String(params.page));
+    if (params.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<PaginatedResponse<DocumentResponse>>(`/documents${suffix}`);
+  }
+
+  getDocument(documentId: string): Promise<DocumentResponse> {
+    return this.requestJson<DocumentResponse>(`/documents/${documentId}`);
+  }
+
+  uploadDocument(input: DocumentUploadInput): Promise<DocumentResponse> {
+    const form = new FormData();
+    form.append("file", input.file);
+    form.append("document_number", input.document_number);
+    form.append("document_date", input.document_date);
+    form.append("document_date_calendar", input.document_date_calendar);
+    form.append("document_source", input.document_source);
+    form.append("classification_level", input.classification_level);
+    if (input.description !== undefined && input.description.trim() !== "") {
+      form.append("description", input.description.trim());
+    }
+    return this.requestJson<DocumentResponse>(`/folders/${input.folder_id}/documents`, {
+      method: "POST",
+      body: form,
+    });
+  }
+
+  updateDocumentMetadata(
+    documentId: string,
+    payload: DocumentMetadataUpdateInput,
+  ): Promise<DocumentResponse> {
+    return this.requestJson<DocumentResponse>(`/documents/${documentId}/metadata`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  moveDocument(documentId: string, targetFolderId: string): Promise<DocumentResponse> {
+    return this.requestJson<DocumentResponse>(`/admin/documents/${documentId}/move`, {
+      method: "PATCH",
+      body: JSON.stringify({ target_folder_id: targetFolderId }),
+    });
+  }
+
+  listDocumentVersions(documentId: string): Promise<{ items: DocumentVersionResponse[] }> {
+    return this.requestJson<{ items: DocumentVersionResponse[] }>(
+      `/documents/${documentId}/versions`,
+    );
+  }
+
+  uploadDocumentVersion(
+    documentId: string,
+    input: { file: File; expected_version: number },
+  ): Promise<DocumentVersionResponse> {
+    const form = new FormData();
+    form.append("file", input.file);
+    form.append("expected_version", String(input.expected_version));
+    return this.requestJson<DocumentVersionResponse>(`/documents/${documentId}/versions`, {
+      method: "POST",
+      body: form,
+    });
+  }
+
+  async downloadDocument(
+    documentId: string,
+    versionId?: string,
+  ): Promise<{ blob: Blob; filename: string; sha256: string | null }> {
+    const path = versionId
+      ? `/documents/${documentId}/versions/${versionId}/download`
+      : `/documents/${documentId}/download`;
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      method: "GET",
+      headers: this.buildHeaders(),
+    });
+    if (!response.ok) {
+      let payload: RawErrorPayload = {};
+      try {
+        payload = (await response.json()) as RawErrorPayload;
+      } catch {
+        payload = {};
+      }
+      throw new ApiClientError({
+        status: response.status,
+        code: payload.code ?? `HTTP_${response.status}`,
+        message: payload.message ?? response.statusText,
+        requestId: payload.request_id,
+      });
+    }
+    const blob = await response.blob();
+    const disposition = response.headers.get("Content-Disposition") ?? "";
+    const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+    const asciiMatch = /filename="([^"]+)"/i.exec(disposition);
+    const filename = utf8Match
+      ? decodeURIComponent(utf8Match[1])
+      : (asciiMatch?.[1] ?? `document-${documentId}`);
+    return {
+      blob,
+      filename,
+      sha256: response.headers.get("X-Content-SHA256"),
+    };
+  }
+
+  // Super Admin Users & Groups
+  listUsers(params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<UserResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<PaginatedResponse<UserResponse>>(`/admin/users${suffix}`);
+  }
+
+  createUser(payload: {
+    external_subject: string;
+    username: string;
+    display_name: string;
+    email?: string | null;
+    is_super_admin?: boolean;
+  }): Promise<UserResponse> {
+    return this.requestJson<UserResponse>("/admin/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  listGroups(params?: {
+    page?: number;
+    page_size?: number;
+  }): Promise<PaginatedResponse<GroupResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<PaginatedResponse<GroupResponse>>(`/admin/groups${suffix}`);
+  }
+
+  createGroup(payload: {
+    name: string;
+    group_admin_user_id?: string | null;
+  }): Promise<GroupResponse> {
+    return this.requestJson<GroupResponse>("/admin/groups", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  assignGroupAdmin(groupId: string, userId: string | null): Promise<GroupResponse> {
+    return this.requestJson<GroupResponse>(`/admin/groups/${groupId}/admin`, {
+      method: "PUT",
+      body: JSON.stringify({ group_admin_user_id: userId }),
+    });
+  }
+
+  addGroupMember(groupId: string, userId: string): Promise<GroupMemberResponse> {
+    return this.requestJson<GroupMemberResponse>(`/admin/groups/${groupId}/members`, {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId }),
+    });
+  }
+
+  removeGroupMember(groupId: string, userId: string): Promise<void> {
+    return this.requestJson<void>(`/admin/groups/${groupId}/members/${userId}`, {
+      method: "DELETE",
+    });
+  }
+
+  listAdminGroupMembers(groupId: string): Promise<PaginatedResponse<GroupMemberResponse>> {
+    return this.requestJson<PaginatedResponse<GroupMemberResponse>>(
+      `/admin/groups/${groupId}/members`,
+    );
+  }
+
+  // Group Admin View-Only Scoped Endpoints
+  listGroupAdminMembers(groupId: string): Promise<PaginatedResponse<GroupMemberResponse>> {
+    return this.requestJson<PaginatedResponse<GroupMemberResponse>>(
+      `/group-admin/groups/${groupId}/members`,
+    );
+  }
+
+  listGroupAdminActivity(
+    groupId: string,
+    params?: { page?: number; page_size?: number },
+  ): Promise<PaginatedResponse<AuditLogResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<PaginatedResponse<AuditLogResponse>>(
+      `/group-admin/groups/${groupId}/activity${suffix}`,
+    );
+  }
+
+  listGroupAdminDocuments(
+    groupId: string,
+    params?: { page?: number; page_size?: number },
+  ): Promise<PaginatedResponse<DocumentResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<PaginatedResponse<DocumentResponse>>(
+      `/group-admin/groups/${groupId}/documents${suffix}`,
+    );
+  }
+
+  listAdminAuditLogs(params?: {
+    action_type?: string;
+    outcome?: string;
+    page?: number;
+    page_size?: number;
+  }): Promise<PaginatedResponse<AuditLogResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.action_type) qs.set("action_type", params.action_type);
+    if (params?.outcome) qs.set("outcome", params.outcome);
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<PaginatedResponse<AuditLogResponse>>(`/admin/audit-logs${suffix}`);
+  }
+}
