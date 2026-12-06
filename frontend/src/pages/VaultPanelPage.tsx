@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ApiClientError,
@@ -12,40 +12,85 @@ import {
   type MeResponse,
   type PaginationMeta,
 } from "../api/client";
-import { ClassificationBadge, ClassificationSelect } from "../components/ClassificationBadge";
 import {
   MetadataEditModal,
   NewVersionModal,
   UploadDocumentModal,
   VersionHistoryDrawer,
 } from "../components/DocumentModals";
-import { JalaliDateRangePicker } from "../components/JalaliDateRangePicker";
-import { SystemTagChips } from "../components/SystemTagChips";
-import { TabularDataGrid, type TableColumn } from "../components/TabularDataGrid";
+import type { QuickSearchField } from "../components/TopHeaderBar";
+import { VaultDocumentsTable } from "../components/VaultDocumentsTable";
+import { VaultFilterBar } from "../components/VaultFilterBar";
+import { VaultToolbar } from "../components/VaultToolbar";
 import {
-  formatJalaliDateFromIso,
   type JalaliRangeValidation,
   validateJalaliDateRange,
 } from "../utils/jalali";
-import { normalizeFa, normalizeTagList, toPersianDigits } from "../utils/persian";
+import { normalizeFa, normalizeTagList } from "../utils/persian";
+import {
+  computeUploadCapability,
+  mergeWritableFoldersCatalog,
+} from "../utils/vaultPermissions";
+
+export interface VaultQuickSearchSignal {
+  query: string;
+  field: QuickSearchField;
+  seq: number;
+}
 
 interface VaultPanelPageProps {
   client: ArchiveApiClient;
   me: MeResponse;
+  /** Controlled folder breadcrumb trail synchronized with TopHeaderBar and SidebarNav. */
+  breadcrumbs?: FolderResponse[];
+  onBreadcrumbsChange?: React.Dispatch<React.SetStateAction<FolderResponse[]>>;
+  /** Publishes authorized root folders to SidebarNav without issuing duplicate API calls. */
+  onSidebarFoldersChange?: (folders: FolderResponse[]) => void;
+  /** Publishes total authorized documents count to SidebarNav badge (`tabular-nums`). */
+  onVaultTotalCountChange?: (totalCount: number | null) => void;
+  /** Monotonic quick-search submission signal dispatched from TopHeaderBar (`Ctrl+K`). */
+  quickSearchSignal?: VaultQuickSearchSignal | null;
+  /** Clears TopHeaderBar quick-search query when filters are reset. */
+  onQuickSearchReset?: () => void;
+  /** Invoked when a workspace API call returns HTTP 401 so App can dual-clear credentials. */
+  onUnauthorized?: (persianMessage?: string) => void;
 }
 
-const PERMISSION_LABELS: Record<string, string> = {
-  READ: "خواندن",
-  WRITE: "نوشتن",
-  ADMIN: "مدیر ارشد",
-};
+interface LoadDocumentsOverrides {
+  page?: number;
+  folderId?: string;
+  tags?: string[];
+  docNumber?: string;
+  docSource?: string;
+  classificationLevel?: ClassificationLevel | "";
+  description?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  includeSubfolders?: boolean;
+  reset?: boolean;
+}
 
-export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({ client, me }) => {
-  // Folder explorer state
-  const [breadcrumbs, setBreadcrumbs] = useState<FolderResponse[]>([]);
+export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
+  client,
+  me,
+  breadcrumbs: controlledBreadcrumbs,
+  onBreadcrumbsChange,
+  onSidebarFoldersChange,
+  onVaultTotalCountChange,
+  quickSearchSignal,
+  onQuickSearchReset,
+  onUnauthorized,
+}) => {
+  // Folder explorer state (controlled by App when mounted inside AppShell, with standalone fallback)
+  const [internalBreadcrumbs, setInternalBreadcrumbs] = useState<FolderResponse[]>([]);
+  const breadcrumbs = controlledBreadcrumbs ?? internalBreadcrumbs;
+  const setBreadcrumbs = onBreadcrumbsChange ?? setInternalBreadcrumbs;
+
   const [folders, setFolders] = useState<FolderResponse[]>([]);
+  const [writableFoldersCatalog, setWritableFoldersCatalog] = useState<FolderResponse[]>([]);
   const [folderPagination, setFolderPagination] = useState<PaginationMeta | undefined>();
   const [foldersLoading, setFoldersLoading] = useState(false);
+  const [foldersError, setFoldersError] = useState<string | null>(null);
 
   // Document search & filter state
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
@@ -62,6 +107,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({ client, me }) =>
   const [documents, setDocuments] = useState<DocumentResponse[]>([]);
   const [docPagination, setDocPagination] = useState<PaginationMeta | undefined>();
   const [docsLoading, setDocsLoading] = useState(false);
+  const [docsError, setDocsError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
@@ -73,81 +119,142 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({ client, me }) =>
   const [historyVersions, setHistoryVersions] = useState<DocumentVersionResponse[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
+  // Monotonic request-sequence guards preventing stale out-of-order responses from overwriting newer filters.
+  const docsRequestSeqRef = useRef<number>(0);
+  const foldersRequestSeqRef = useRef<number>(0);
+  const lastHandledQuickSearchSeqRef = useRef<number>(0);
+  const lastQuickSearchFieldRef = useRef<QuickSearchField | null>(null);
+
   const activeFolder = breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1] : null;
-  const canUploadInActiveFolder =
-    activeFolder !== null &&
-    (activeFolder.effective_permission === "WRITE" ||
-      activeFolder.effective_permission === "ADMIN");
+
+  const uploadCapability = useMemo(
+    () =>
+      computeUploadCapability({
+        activeFolder,
+        breadcrumbs,
+        writableFoldersCatalog,
+      }),
+    [activeFolder, breadcrumbs, writableFoldersCatalog],
+  );
 
   const loadFolders = useCallback(
     async (parentId?: string, page = 1) => {
+      const seq = ++foldersRequestSeqRef.current;
       setFoldersLoading(true);
+      setFoldersError(null);
       try {
         const res = await client.listFolders({ parent_id: parentId, page, page_size: 20 });
+        if (seq !== foldersRequestSeqRef.current) {
+          return;
+        }
         setFolders(res.items);
         setFolderPagination(res.pagination);
+        setWritableFoldersCatalog((prev) => mergeWritableFoldersCatalog(prev, res.items));
+        if (!parentId && page === 1 && onSidebarFoldersChange) {
+          onSidebarFoldersChange(res.items);
+        }
       } catch (err) {
-        setBannerError(
+        if (seq !== foldersRequestSeqRef.current) {
+          return;
+        }
+        if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
+          onUnauthorized(err.persianMessage);
+          return;
+        }
+        setFoldersError(
           err instanceof ApiClientError ? err.persianMessage : "خطا در دریافت فهرست پوشه‌ها.",
         );
       } finally {
-        setFoldersLoading(false);
+        if (seq === foldersRequestSeqRef.current) {
+          setFoldersLoading(false);
+        }
       }
     },
-    [client],
+    [client, onSidebarFoldersChange, onUnauthorized],
   );
 
   const loadDocuments = useCallback(
-    async (overrides?: {
-      page?: number;
-      folderId?: string;
-      tags?: string[];
-      reset?: boolean;
-    }) => {
+    async (overrides?: LoadDocumentsOverrides) => {
       const targetPage = overrides?.page ?? docPage;
       const targetFolderId =
         overrides && "folderId" in overrides ? overrides.folderId : activeFolder?.id;
-      const targetTags = overrides?.tags ?? selectedTags;
       const useEmptyFilters = overrides?.reset === true;
+
+      const targetTags = useEmptyFilters ? [] : (overrides?.tags ?? selectedTags);
+      const targetDocNumber = useEmptyFilters
+        ? ""
+        : (overrides?.docNumber ?? docNumberFilter);
+      const targetDocSource = useEmptyFilters
+        ? ""
+        : (overrides?.docSource ?? docSourceFilter);
+      const targetClassification = useEmptyFilters
+        ? ""
+        : (overrides?.classificationLevel ?? classificationFilter);
+      const targetDescription = useEmptyFilters
+        ? ""
+        : (overrides?.description ?? descriptionFilter);
+      const targetDateFrom = useEmptyFilters ? "" : (overrides?.dateFrom ?? dateFrom);
+      const targetDateTo = useEmptyFilters ? "" : (overrides?.dateTo ?? dateTo);
+      const targetIncludeSubfolders = overrides?.includeSubfolders ?? includeSubfolders;
 
       const rangeCheck: JalaliRangeValidation = useEmptyFilters
         ? { ok: true }
-        : validateJalaliDateRange(dateFrom, dateTo);
+        : validateJalaliDateRange(targetDateFrom, targetDateTo);
       if (!rangeCheck.ok) {
         setBannerError(rangeCheck.error);
         return;
       }
 
+      const seq = ++docsRequestSeqRef.current;
       setBannerError(null);
+      setDocsError(null);
       setDocsLoading(true);
+
       try {
         const res = await client.searchDocuments({
           folder_id: targetFolderId,
-          include_subfolders: includeSubfolders,
+          include_subfolders: targetIncludeSubfolders,
           tags: useEmptyFilters ? undefined : normalizeTagList(targetTags),
-          document_number: useEmptyFilters ? undefined : docNumberFilter,
-          document_source: useEmptyFilters ? undefined : docSourceFilter,
-          classification_level: useEmptyFilters ? undefined : classificationFilter,
-          description: useEmptyFilters ? undefined : descriptionFilter,
+          document_number: useEmptyFilters ? undefined : targetDocNumber,
+          document_source: useEmptyFilters ? undefined : targetDocSource,
+          classification_level: useEmptyFilters ? undefined : targetClassification,
+          description: useEmptyFilters ? undefined : targetDescription,
           document_date_from: useEmptyFilters ? undefined : rangeCheck.fromFormatted,
           document_date_to: useEmptyFilters ? undefined : rangeCheck.toFormatted,
           date_calendar: "jalali",
           page: targetPage,
           page_size: 20,
         });
+        if (seq !== docsRequestSeqRef.current) {
+          return;
+        }
         setDocuments(res.items);
         setDocPagination(res.pagination);
         setDocPage(targetPage);
+        if (onVaultTotalCountChange) {
+          onVaultTotalCountChange(res.pagination.total_items);
+        }
       } catch (err) {
-        setBannerError(
+        if (seq !== docsRequestSeqRef.current) {
+          return;
+        }
+        if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
+          onUnauthorized(err.persianMessage);
+          return;
+        }
+        setDocsError(
           err instanceof ApiClientError ? err.persianMessage : "خطا در جست‌وجوی اسناد.",
         );
       } finally {
-        setDocsLoading(false);
+        if (seq === docsRequestSeqRef.current) {
+          setDocsLoading(false);
+        }
       }
     },
     [
       client,
+      onUnauthorized,
+      onVaultTotalCountChange,
       docPage,
       activeFolder?.id,
       selectedTags,
@@ -168,6 +275,56 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({ client, me }) =>
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFolder?.id]);
 
+  // Execute TopHeaderBar Ctrl+K quick-search submissions cleanly without double-firing.
+  const loadDocumentsRef = useRef(loadDocuments);
+  loadDocumentsRef.current = loadDocuments;
+
+  useEffect(() => {
+    if (!quickSearchSignal || quickSearchSignal.seq === lastHandledQuickSearchSeqRef.current) {
+      return;
+    }
+    lastHandledQuickSearchSeqRef.current = quickSearchSignal.seq;
+
+    const query = quickSearchSignal.query.trim();
+    const field = quickSearchSignal.field;
+    const overrides: LoadDocumentsOverrides = { page: 1 };
+
+    // Clear the previous quick-search text field when switching target fields in the top bar.
+    if (lastQuickSearchFieldRef.current && lastQuickSearchFieldRef.current !== field) {
+      if (lastQuickSearchFieldRef.current === "document_number") {
+        setDocNumberFilter("");
+        overrides.docNumber = "";
+      } else if (lastQuickSearchFieldRef.current === "document_source") {
+        setDocSourceFilter("");
+        overrides.docSource = "";
+      } else if (lastQuickSearchFieldRef.current === "description") {
+        setDescriptionFilter("");
+        overrides.description = "";
+      }
+    }
+    lastQuickSearchFieldRef.current = field;
+
+    if (field === "document_number") {
+      setDocNumberFilter(query);
+      overrides.docNumber = query;
+    } else if (field === "document_source") {
+      setDocSourceFilter(query);
+      overrides.docSource = query;
+    } else if (field === "description") {
+      setDescriptionFilter(query);
+      overrides.description = query;
+    } else if (field === "tags" && query) {
+      const norm = normalizeFa(query);
+      const nextTags = selectedTags.some((t) => normalizeFa(t) === norm)
+        ? selectedTags
+        : [...selectedTags, query];
+      setSelectedTags(nextTags);
+      overrides.tags = nextTags;
+    }
+
+    void loadDocumentsRef.current(overrides);
+  }, [quickSearchSignal, selectedTags]);
+
   const handleAddTag = (rawTag: string) => {
     const norm = normalizeFa(rawTag);
     if (!norm) return;
@@ -182,12 +339,19 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({ client, me }) =>
     setSelectedTags((prev) => prev.filter((t) => t !== tagToRemove));
   };
 
+  const handleClassificationTabChange = (nextLevel: ClassificationLevel | "") => {
+    setClassificationFilter(nextLevel);
+    void loadDocuments({ page: 1, classificationLevel: nextLevel });
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const pendingTags = tagInput.trim()
-      ? [...selectedTags, tagInput.trim()]
-      : selectedTags;
-    if (tagInput.trim()) {
+    const trimmed = tagInput.trim();
+    const pendingTags =
+      trimmed && !selectedTags.some((t) => normalizeFa(t) === normalizeFa(trimmed))
+        ? [...selectedTags, trimmed]
+        : selectedTags;
+    if (trimmed) {
       setSelectedTags(pendingTags);
       setTagInput("");
     }
@@ -204,7 +368,15 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({ client, me }) =>
     setDateFrom("");
     setDateTo("");
     setIncludeSubfolders(true);
-    void loadDocuments({ page: 1, tags: [], reset: true });
+    lastQuickSearchFieldRef.current = null;
+    if (onQuickSearchReset) {
+      onQuickSearchReset();
+    }
+    void loadDocuments({ page: 1, tags: [], includeSubfolders: true, reset: true });
+  };
+
+  const handleEnterFolder = (folder: FolderResponse) => {
+    setBreadcrumbs((prev) => [...prev, folder]);
   };
 
   const handleOpenHistory = async (doc: DocumentResponse) => {
@@ -215,6 +387,10 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({ client, me }) =>
       const res = await client.listDocumentVersions(doc.id);
       setHistoryVersions(res.items);
     } catch (err) {
+      if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
+        onUnauthorized(err.persianMessage);
+        return;
+      }
       setBannerError(
         err instanceof ApiClientError ? err.persianMessage : "خطا در دریافت تاریخچه نسخه‌ها.",
       );
@@ -239,6 +415,10 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({ client, me }) =>
       URL.revokeObjectURL(url);
       setBannerSuccess(`فایل «${result.filename}» پس از راستی‌آزمایی SHA-256 آماده دانلود شد.`);
     } catch (err) {
+      if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
+        onUnauthorized(err.persianMessage);
+        return;
+      }
       setBannerError(
         err instanceof ApiClientError ? err.persianMessage : "خطا در دانلود فایل.",
       );
@@ -270,371 +450,112 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({ client, me }) =>
     await loadDocuments({ page: docPage });
   };
 
-  const folderColumns: TableColumn<FolderResponse>[] = [
-    {
-      key: "name",
-      header: "نام پوشه",
-      render: (folder) => (
-        <button
-          type="button"
-          onClick={() => setBreadcrumbs((prev) => [...prev, folder])}
-          className="font-semibold text-indigo-700 hover:underline"
-        >
-          📁 {folder.name}
-        </button>
-      ),
-    },
-    {
-      key: "tags",
-      header: "برچسب‌های سیستمی نیاکان",
-      render: (folder) => (
-        <SystemTagChips
-          tags={folder.system_tags}
-          onSelectTag={(tag) => handleAddTag(tag)}
-        />
-      ),
-    },
-    {
-      key: "perm",
-      header: "دسترسی مؤثر",
-      render: (folder) => (
-        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-          {PERMISSION_LABELS[folder.effective_permission] ?? folder.effective_permission}
-        </span>
-      ),
-    },
-  ];
-
-  const documentColumns: TableColumn<DocumentResponse>[] = [
-    {
-      key: "number",
-      header: "شماره سند",
-      render: (doc) => (
-        <div>
-          <div className="font-semibold text-slate-900">{doc.document_number}</div>
-          {doc.description && (
-            <div className="mt-0.5 max-w-xs truncate text-xs text-slate-500">
-              {doc.description}
-            </div>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: "date",
-      header: "تاریخ سند (شمسی)",
-      render: (doc) => (
-        <span className="tabular-cell text-xs font-medium text-slate-800" dir="ltr">
-          {toPersianDigits(doc.document_date_jalali || formatJalaliDateFromIso(doc.document_date))}
-        </span>
-      ),
-    },
-    {
-      key: "source",
-      header: "مرجع / مبدا",
-      render: (doc) => <span className="text-slate-800">{doc.document_source}</span>,
-    },
-    {
-      key: "classification",
-      header: "طبقه‌بندی",
-      render: (doc) => <ClassificationBadge level={doc.classification_level} />,
-    },
-    {
-      key: "tags",
-      header: "برچسب‌های سیستمی (قفل‌شده)",
-      render: (doc) => (
-        <SystemTagChips
-          tags={doc.system_tags}
-          onSelectTag={(tag) => handleAddTag(tag)}
-          emptyText="—"
-        />
-      ),
-    },
-    {
-      key: "version",
-      header: "نسخه",
-      render: (doc) => (
-        <span className="tabular-cell rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800">
-          v{toPersianDigits(doc.current_version_number)}
-        </span>
-      ),
-    },
-    {
-      key: "actions",
-      header: "عملیات",
-      render: (doc) => {
-        const canWrite =
-          doc.effective_permission === "WRITE" || doc.effective_permission === "ADMIN";
-        const canEditMetadata =
-          me.user.is_super_admin || (doc.uploaded_by === me.user.id && canWrite);
-        return (
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => void handleDownload(doc.id)}
-              className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
-            >
-              دانلود
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleOpenHistory(doc)}
-              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-            >
-              نسخه‌ها
-            </button>
-            {canWrite && (
-              <button
-                type="button"
-                onClick={() => setVersioningDoc(doc)}
-                className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
-              >
-                نسخه جدید
-              </button>
-            )}
-            {canEditMetadata && (
-              <button
-                type="button"
-                onClick={() => setEditingDoc(doc)}
-                className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
-              >
-                ویرایش فراداده
-              </button>
-            )}
-          </div>
-        );
-      },
-    },
-  ];
+  const hasActiveFilters =
+    selectedTags.length > 0 ||
+    docNumberFilter.trim().length > 0 ||
+    docSourceFilter.trim().length > 0 ||
+    classificationFilter !== "" ||
+    descriptionFilter.trim().length > 0 ||
+    dateFrom.trim().length > 0 ||
+    dateTo.trim().length > 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {bannerError && (
-        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+        <div
+          role="alert"
+          className="rounded-[10px] border border-[#EF4444]/30 bg-[var(--vault-semantic-danger-tint)] px-3.5 py-2.5 text-[12px] font-medium text-[#FCA5A5]"
+        >
           {bannerError}
         </div>
       )}
       {bannerSuccess && (
-        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+        <div
+          role="status"
+          className="rounded-[10px] border border-[#22C55E]/30 bg-[var(--vault-semantic-success-tint)] px-3.5 py-2.5 text-[12px] font-medium text-[var(--vault-semantic-success)]"
+        >
           {bannerSuccess}
         </div>
       )}
 
-      {/* Folder Explorer Section */}
-      <section className="space-y-3" aria-label="مرورگر پوشه‌های مجاز">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <button
-              type="button"
-              onClick={() => setBreadcrumbs([])}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
-            >
-              ریشه پوشه‌های مجاز
-            </button>
-            {breadcrumbs.map((crumb, index) => (
-              <React.Fragment key={crumb.id}>
-                <span className="text-slate-400">/</span>
-                <button
-                  type="button"
-                  onClick={() => setBreadcrumbs(breadcrumbs.slice(0, index + 1))}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-50"
-                >
-                  {crumb.name}
-                </button>
-              </React.Fragment>
-            ))}
-          </div>
+      {/* Workspace Toolbar: Classification Segmented Pills + Single Orange CTA / Read-Only Pill */}
+      <VaultToolbar
+        classificationFilter={classificationFilter}
+        onClassificationChange={handleClassificationTabChange}
+        uploadCapability={uploadCapability}
+        onOpenUpload={() => setShowUploadModal(true)}
+      />
 
-          {canUploadInActiveFolder && activeFolder && (
-            <button
-              type="button"
-              onClick={() => setShowUploadModal(true)}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
-            >
-              + بارگذاری سند در «{activeFolder.name}»
-            </button>
-          )}
-        </div>
+      {/* Dark Authorized Subfolder Explorer + Advanced v0.1.0 Multi-Tag AND / Jalali Filter Bar */}
+      <VaultFilterBar
+        folders={folders}
+        foldersLoading={foldersLoading}
+        foldersError={foldersError}
+        folderPagination={folderPagination}
+        onEnterFolder={handleEnterFolder}
+        onFolderPageChange={(nextPage) => void loadFolders(activeFolder?.id, nextPage)}
+        onRetryFolders={() => void loadFolders(activeFolder?.id, folderPagination?.page ?? 1)}
+        selectedTags={selectedTags}
+        tagInput={tagInput}
+        onTagInputChange={setTagInput}
+        onAddTag={handleAddTag}
+        onRemoveTag={handleRemoveTag}
+        docNumberFilter={docNumberFilter}
+        onDocNumberFilterChange={setDocNumberFilter}
+        docSourceFilter={docSourceFilter}
+        onDocSourceFilterChange={setDocSourceFilter}
+        classificationFilter={classificationFilter}
+        onClassificationFilterChange={setClassificationFilter}
+        descriptionFilter={descriptionFilter}
+        onDescriptionFilterChange={setDescriptionFilter}
+        dateFrom={dateFrom}
+        onDateFromChange={setDateFrom}
+        dateTo={dateTo}
+        onDateToChange={setDateTo}
+        includeSubfolders={includeSubfolders}
+        onIncludeSubfoldersChange={setIncludeSubfolders}
+        onSubmitSearch={handleSearchSubmit}
+        onClearFilters={handleClearFilters}
+      />
 
-        <TabularDataGrid
-          ariaLabel="جدول پوشه‌های مجاز"
-          columns={folderColumns}
-          rows={folders}
-          rowKey={(f) => f.id}
-          loading={foldersLoading}
-          emptyMessage="زیرپوشه مجازی در این سطح وجود ندارد."
-          pagination={folderPagination}
-          onPageChange={(nextPage) => void loadFolders(activeFolder?.id, nextPage)}
-        />
-      </section>
-
-      {/* Multi-Tag AND + Metadata + Jalali Search Bar */}
-      <section
-        aria-label="جست‌وجوی اسناد بر اساس برچسب و فراداده"
-        className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
-      >
-        <h2 className="mb-3 text-base font-bold text-slate-900">
-          جست‌وجو و فیلتر اسناد مجاز (ترکیب منطقی AND برچسب‌ها و فراداده‌ها)
-        </h2>
-
-        <form onSubmit={handleSearchSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-            <div>
-              <label htmlFor="search-tag-input" className="mb-1 block text-xs font-medium text-slate-600">
-                افزودن برچسب سیستمی (AND)
-              </label>
-              <div className="flex gap-1.5">
-                <input
-                  id="search-tag-input"
-                  type="text"
-                  placeholder="مثلاً: مالی"
-                  value={tagInput}
-                  onChange={(e) => setTagInput(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleAddTag(tagInput)}
-                  className="shrink-0 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                >
-                  افزودن
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="search-doc-number" className="mb-1 block text-xs font-medium text-slate-600">
-                شماره سند
-              </label>
-              <input
-                id="search-doc-number"
-                type="text"
-                value={docNumberFilter}
-                onChange={(e) => setDocNumberFilter(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="search-doc-source" className="mb-1 block text-xs font-medium text-slate-600">
-                مرجع / مبدا سند
-              </label>
-              <input
-                id="search-doc-source"
-                type="text"
-                value={docSourceFilter}
-                onChange={(e) => setDocSourceFilter(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="search-classification" className="mb-1 block text-xs font-medium text-slate-600">
-                سطح طبقه‌بندی
-              </label>
-              <ClassificationSelect
-                id="search-classification"
-                allowEmpty
-                value={classificationFilter}
-                onChange={setClassificationFilter}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div>
-              <label htmlFor="search-description" className="mb-1 block text-xs font-medium text-slate-600">
-                توضیحات سند
-              </label>
-              <input
-                id="search-description"
-                type="text"
-                value={descriptionFilter}
-                onChange={(e) => setDescriptionFilter(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <JalaliDateRangePicker
-              dateFrom={dateFrom}
-              dateTo={dateTo}
-              onChangeFrom={setDateFrom}
-              onChangeTo={setDateTo}
-            />
-          </div>
-
-          {selectedTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 p-2.5">
-              <span className="text-xs font-semibold text-slate-600">
-                فیلتر فعال برچسب‌ها (منطق AND):
-              </span>
-              {selectedTags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-medium text-indigo-800"
-                >
-                  <span>{tag}</span>
-                  <button
-                    type="button"
-                    aria-label={`حذف فیلتر برچسب ${tag}`}
-                    onClick={() => handleRemoveTag(tag)}
-                    className="text-indigo-600 hover:text-indigo-900"
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
-              <input
-                type="checkbox"
-                checked={includeSubfolders}
-                onChange={(e) => setIncludeSubfolders(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              شامل زیرپوشه‌های پوشه انتخاب‌شده
-            </label>
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={handleClearFilters}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
-              >
-                پاک‌سازی فیلترها
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-              >
-                جست‌وجو
-              </button>
-            </div>
-          </div>
-        </form>
-      </section>
-
-      {/* Documents Table */}
+      {/* Dark High-Density Documents Data Table (US3 & US4) */}
       <section aria-label="فهرست اسناد مجاز">
-        <TabularDataGrid
-          ariaLabel="جدول اسناد مجاز"
-          columns={documentColumns}
-          rows={documents}
-          rowKey={(d) => d.id}
+        <VaultDocumentsTable
+          documents={documents}
+          me={me}
           loading={docsLoading}
-          emptyMessage="هیچ سند مجازی با معیارهای جست‌وجوی فعلی یافت نشد."
+          error={docsError}
+          onRetry={() => void loadDocuments({ page: docPage })}
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={handleClearFilters}
           pagination={docPagination}
           onPageChange={(nextPage) => void loadDocuments({ page: nextPage })}
+          onSelectTag={handleAddTag}
+          onDownload={(docId) => void handleDownload(docId)}
+          onOpenHistory={(doc) => void handleOpenHistory(doc)}
+          onOpenNewVersion={(doc) => setVersioningDoc(doc)}
+          onOpenMetadataEdit={(doc) => setEditingDoc(doc)}
         />
       </section>
 
-      {/* Modals & Drawers */}
-      {showUploadModal && activeFolder && (
+      {/* Modals & Drawers (Slice 3 & Slice 4 live bridge) */}
+      {showUploadModal && uploadCapability.canUpload && (
         <UploadDocumentModal
-          folderId={activeFolder.id}
-          folderName={activeFolder.name}
+          folderId={
+            uploadCapability.mode === "active_folder"
+              ? uploadCapability.targetFolder?.id
+              : undefined
+          }
+          folderName={
+            uploadCapability.mode === "active_folder"
+              ? uploadCapability.targetFolder?.name
+              : undefined
+          }
+          writableFolders={
+            uploadCapability.mode === "select_folder"
+              ? uploadCapability.selectableFolders
+              : undefined
+          }
           onClose={() => setShowUploadModal(false)}
           onSubmit={handleUploadSubmit}
         />

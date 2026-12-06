@@ -294,7 +294,7 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
 
     // Authenticated v0.1.0 light shell active
     expect(container.querySelector("header")).not.toBeNull();
-    expect(container.firstElementChild).toHaveClass("bg-slate-50");
+    expect(container.firstElementChild).toHaveClass("bg-[var(--vault-workspace-canvas)]");
     expect(
       screen.queryByRole("heading", { name: "ورود به سامانه بایگانی اسناد سازمانی" }),
     ).not.toBeInTheDocument();

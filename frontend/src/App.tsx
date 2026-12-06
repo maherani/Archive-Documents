@@ -1,13 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { ApiClientError, ArchiveApiClient, type MeResponse } from "./api/client";
+import {
+  ApiClientError,
+  ArchiveApiClient,
+  type FolderResponse,
+  type MeResponse,
+} from "./api/client";
 import { clearStoredToken, readStoredToken, writeStoredToken } from "./auth/tokenStorage";
+import {
+  AppShell,
+  type ActiveView,
+  type QuickSearchField,
+} from "./components/AppShell";
+import { LegacyAdminShellWrapper } from "./components/LegacyAdminShellWrapper";
 import { GroupAdminPage } from "./pages/GroupAdminPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SuperAdminPage } from "./pages/SuperAdminPage";
 import { VaultPanelPage } from "./pages/VaultPanelPage";
 
-type ActiveView = "vault" | "group_admin" | "super_admin";
+interface QuickSearchSignal {
+  query: string;
+  field: QuickSearchField;
+  seq: number;
+}
 
 interface AppProps {
   /** Optional injected client for automated Vitest/RTL testing. */
@@ -17,6 +32,8 @@ interface AppProps {
 }
 
 const DEFAULT_AUTH_ERROR_MESSAGE = "خطا در برقراری نشست احراز هویت.";
+const DEFAULT_UNAUTHORIZED_MESSAGE =
+  "احراز هویت نامعتبر یا منقضی است. لطفاً توکن نشست معتبر ارائه دهید.";
 
 export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
   // Capture any previously stored token once on mount when no pre-resolved identity is supplied.
@@ -36,6 +53,14 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
     () => !initialMe && initialStoredToken.length > 0,
   );
   const [activeView, setActiveView] = useState<ActiveView>("vault");
+  const [breadcrumbs, setBreadcrumbs] = useState<FolderResponse[]>([]);
+  const [sidebarFolders, setSidebarFolders] = useState<FolderResponse[]>([]);
+  const [vaultTotalCount, setVaultTotalCount] = useState<number | null>(null);
+  const [quickSearchQuery, setQuickSearchQuery] = useState<string>("");
+  const [quickSearchField, setQuickSearchField] =
+    useState<QuickSearchField>("document_number");
+  const [quickSearchSignal, setQuickSearchSignal] =
+    useState<QuickSearchSignal | null>(null);
   const verifyingRef = useRef<boolean>(false);
 
   tokenRef.current = token;
@@ -148,16 +173,68 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
     setAuthError(null);
   }, []);
 
-  const handleSignOut = () => {
+  const resetWorkspaceShellState = useCallback(() => {
+    setActiveView("vault");
+    setBreadcrumbs([]);
+    setSidebarFolders([]);
+    setVaultTotalCount(null);
+    setQuickSearchQuery("");
+    setQuickSearchField("document_number");
+    setQuickSearchSignal(null);
+  }, []);
+
+  const handleSignOut = useCallback(() => {
     clearStoredToken();
     tokenRef.current = "";
     setToken("");
     setMe(null);
     setAuthError(null);
-    setActiveView("vault");
-  };
+    resetWorkspaceShellState();
+  }, [resetWorkspaceShellState]);
 
-  // FR-009: Isolate the v0.1.0 light-mode application header completely while unauthenticated
+  const handleUnauthorized = useCallback(
+    (persianMessage?: string) => {
+      clearStoredToken();
+      tokenRef.current = "";
+      setToken("");
+      setMe(null);
+      setAuthError(persianMessage || DEFAULT_UNAUTHORIZED_MESSAGE);
+      resetWorkspaceShellState();
+    },
+    [resetWorkspaceShellState],
+  );
+
+  const handleNavigateBreadcrumb = useCallback((index: number | null) => {
+    setActiveView("vault");
+    if (index === null) {
+      setBreadcrumbs([]);
+      return;
+    }
+    setBreadcrumbs((prev) => prev.slice(0, index + 1));
+  }, []);
+
+  const handleSelectSidebarFolder = useCallback((folder: FolderResponse | null) => {
+    setActiveView("vault");
+    setBreadcrumbs(folder ? [folder] : []);
+  }, []);
+
+  const handleQuickSearchSubmit = useCallback(
+    (query: string, field: QuickSearchField) => {
+      setActiveView("vault");
+      setQuickSearchSignal((prev) => ({
+        query,
+        field,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    },
+    [],
+  );
+
+  const handleQuickSearchReset = useCallback(() => {
+    setQuickSearchQuery("");
+  }, []);
+
+  // FR-009: Isolate the authenticated application chrome completely while unauthenticated
   // (including while verifying an initial saved session prior to establishing identity).
   if (!me) {
     return (
@@ -178,89 +255,57 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
 
   const isGroupAdmin = me.administered_group_ids.length > 0;
   const isSuperAdmin = me.user.is_super_admin;
+  const activeFolderId =
+    breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1].id : null;
 
   return (
-    <div dir="rtl" lang="fa" className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white shadow-sm">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-sm font-bold text-white">
-              آ
-            </span>
-            <div>
-              <div className="text-base font-bold text-slate-900">سامانه آرشیو اسناد</div>
-              <div className="text-xs text-slate-500">جعبه آرشیو مستقل • تاریخ شمسی و برچسب‌گذاری قطعی</div>
-            </div>
-          </div>
-
-          <nav aria-label="ناوبری اصلی" className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveView("vault")}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium ${
-                activeView === "vault"
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              مخزن اسناد
-            </button>
-            {isGroupAdmin && (
-              <button
-                type="button"
-                onClick={() => setActiveView("group_admin")}
-                className={`rounded-lg px-3.5 py-1.5 text-sm font-medium ${
-                  activeView === "group_admin"
-                    ? "bg-indigo-600 text-white"
-                    : "text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                پنل مدیر گروه
-              </button>
-            )}
-            {isSuperAdmin && (
-              <button
-                type="button"
-                onClick={() => setActiveView("super_admin")}
-                className={`rounded-lg px-3.5 py-1.5 text-sm font-medium ${
-                  activeView === "super_admin"
-                    ? "bg-indigo-600 text-white"
-                    : "text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                پنل مدیر ارشد
-              </button>
-            )}
-          </nav>
-
-          <div className="flex items-center gap-3 text-xs">
-            <div className="text-left">
-              <div className="font-semibold text-slate-900">{me.user.display_name}</div>
-              <div className="text-slate-500">
-                {isSuperAdmin ? "مدیر ارشد" : isGroupAdmin ? "مدیر گروه" : "کاربر مجاز"}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100"
-            >
-              خروج
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-7xl px-4 py-6">
-        {activeView === "super_admin" && isSuperAdmin ? (
+    <AppShell
+      me={me}
+      activeView={activeView}
+      onSelectView={setActiveView}
+      onSignOut={handleSignOut}
+      breadcrumbs={breadcrumbs}
+      onNavigateBreadcrumb={handleNavigateBreadcrumb}
+      sidebarFolders={sidebarFolders}
+      activeFolderId={activeFolderId}
+      onSelectSidebarFolder={handleSelectSidebarFolder}
+      vaultTotalCount={vaultTotalCount}
+      quickSearchQuery={quickSearchQuery}
+      quickSearchField={quickSearchField}
+      onQuickSearchQueryChange={setQuickSearchQuery}
+      onQuickSearchFieldChange={setQuickSearchField}
+      onQuickSearchSubmit={handleQuickSearchSubmit}
+    >
+      {activeView === "super_admin" && isSuperAdmin ? (
+        <LegacyAdminShellWrapper
+          title="پنل مدیر ارشد"
+          subtitle="مدیریت کاربران، گروه‌ها، درخواست‌های پوشه و ممیزی سامانه"
+          roleScopeLabel="حاکمیت ارشد"
+        >
           <SuperAdminPage client={client} />
-        ) : activeView === "group_admin" && isGroupAdmin ? (
+        </LegacyAdminShellWrapper>
+      ) : activeView === "group_admin" && isGroupAdmin ? (
+        <LegacyAdminShellWrapper
+          title="پنل مدیر گروه"
+          subtitle="پایش اعضا، اسناد مجاز و گزارش فعالیت‌های گروه"
+          roleScopeLabel="مدیریت گروه"
+        >
           <GroupAdminPage client={client} me={me} />
-        ) : (
-          <VaultPanelPage client={client} me={me} />
-        )}
-      </main>
-    </div>
+        </LegacyAdminShellWrapper>
+      ) : (
+        <VaultPanelPage
+          client={client}
+          me={me}
+          breadcrumbs={breadcrumbs}
+          onBreadcrumbsChange={setBreadcrumbs}
+          onSidebarFoldersChange={setSidebarFolders}
+          onVaultTotalCountChange={setVaultTotalCount}
+          quickSearchSignal={quickSearchSignal}
+          onQuickSearchReset={handleQuickSearchReset}
+          onUnauthorized={handleUnauthorized}
+        />
+      )}
+    </AppShell>
   );
 };
 

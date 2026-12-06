@@ -24,6 +24,28 @@
   --vault-radius-card: 24px;
   --vault-radius-input: 12px;
   --vault-radius-button: 12px;
+
+  /* Additive Vault Dark Tokens (Slice 2: App Shell & Vault Workspace).
+     Preserves all 17 Slice 1 Login Page tokens untouched above. */
+  --vault-workspace-canvas: #090B0F;
+  --vault-surface-primary: #0E1116;
+  --vault-surface-table-header: #12161E;
+  --vault-surface-elevated: #151A23;
+  --vault-surface-active-pill: #1B212C;
+  --vault-border-divider: #232A36;
+  --vault-workspace-text-primary: #F1F5F9;
+  --vault-workspace-text-secondary: #94A3B8;
+  --vault-workspace-text-muted: #64748B;
+  --vault-accent-orange-tint-10: rgba(242, 101, 19, 0.1);
+  --vault-accent-orange-tint-12: rgba(242, 101, 19, 0.12);
+  --vault-semantic-success: #22C55E;
+  --vault-semantic-success-tint: rgba(34, 197, 94, 0.12);
+  --vault-semantic-warning: #F59E0B;
+  --vault-semantic-warning-tint: rgba(245, 158, 11, 0.12);
+  --vault-semantic-danger: #EF4444;
+  --vault-semantic-danger-tint: rgba(239, 68, 68, 0.12);
+  --vault-semantic-info: #38BDF8;
+  --vault-semantic-info-tint: rgba(56, 189, 248, 0.12);
 }
 
 @layer base {
@@ -103,5 +125,45 @@
     box-shadow:
       0 8px 20px -2px rgba(242, 101, 19, 0.22),
       inset 0 1px 1px rgba(255, 255, 255, 0.16);
+  }
+
+  .vault-skeleton-shimmer {
+    background: linear-gradient(
+      90deg,
+      #151A23 25%,
+      #232B38 50%,
+      #151A23 75%
+    );
+    background-size: 200% 100%;
+    animation: vault-shimmer 1.6s linear infinite;
+  }
+
+  .vault-focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F26513]/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0E1116];
+  }
+
+  .vault-cta-orange {
+    background-color: var(--vault-accent-orange-start);
+    box-shadow: 0 6px 16px -2px rgba(242, 101, 19, 0.3);
+  }
+
+  .vault-cta-orange:hover:not(:disabled) {
+    background-color: var(--vault-accent-orange-end);
+  }
+}
+
+@keyframes vault-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vault-skeleton-shimmer {
+    animation: none;
+    background: var(--vault-surface-elevated);
   }
 }

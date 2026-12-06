@@ -7,6 +7,7 @@ import {
   type DocumentResponse,
   type DocumentUploadInput,
   type DocumentVersionResponse,
+  type FolderResponse,
 } from "../api/client";
 import { formatJalaliDateTimeFromIso, parseJalaliDate } from "../utils/jalali";
 import { toPersianDigits } from "../utils/persian";
@@ -14,8 +15,10 @@ import { ClassificationSelect } from "./ClassificationBadge";
 import { SystemTagChips } from "./SystemTagChips";
 
 interface UploadDocumentModalProps {
-  folderId: string;
-  folderName: string;
+  folderId?: string;
+  folderName?: string;
+  /** Optional list of authorized WRITE/ADMIN folders used when upload is initiated at vault root (`FR-007`). */
+  writableFolders?: readonly FolderResponse[];
   onClose: () => void;
   onSubmit: (input: DocumentUploadInput) => Promise<void>;
 }
@@ -23,9 +26,14 @@ interface UploadDocumentModalProps {
 export const UploadDocumentModal: React.FC<UploadDocumentModalProps> = ({
   folderId,
   folderName,
+  writableFolders,
   onClose,
   onSubmit,
 }) => {
+  const isFolderSelectionMode = !folderId && Boolean(writableFolders && writableFolders.length > 0);
+  const [selectedFolderId, setSelectedFolderId] = useState<string>(
+    () => folderId ?? writableFolders?.[0]?.id ?? "",
+  );
   const [file, setFile] = useState<File | null>(null);
   const [documentNumber, setDocumentNumber] = useState("");
   const [documentDate, setDocumentDate] = useState("1403/01/01");
@@ -35,11 +43,29 @@ export const UploadDocumentModal: React.FC<UploadDocumentModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const resolvedFolderId = folderId ?? selectedFolderId;
+  const resolvedFolderName =
+    folderName ??
+    writableFolders?.find((f) => f.id === resolvedFolderId)?.name ??
+    "انتخاب پوشه مجاز";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!resolvedFolderId) {
+      setError("انتخاب پوشه مقصد مجاز الزامی است.");
+      return;
+    }
     if (!file) {
       setError("انتخاب فایل الزامی است.");
+      return;
+    }
+    if (!documentNumber.trim()) {
+      setError("وارد کردن شماره سند الزامی است.");
+      return;
+    }
+    if (!documentSource.trim()) {
+      setError("وارد کردن مرجع / مبدا سند الزامی است.");
       return;
     }
     const parsedDate = parseJalaliDate(documentDate);
@@ -50,7 +76,7 @@ export const UploadDocumentModal: React.FC<UploadDocumentModalProps> = ({
     setSubmitting(true);
     try {
       await onSubmit({
-        folder_id: folderId,
+        folder_id: resolvedFolderId,
         file,
         document_number: documentNumber.trim(),
         document_date: parsedDate.formatted,
@@ -72,13 +98,13 @@ export const UploadDocumentModal: React.FC<UploadDocumentModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="بارگذاری سند جدید"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 text-slate-900"
     >
       <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
         <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900">بارگذاری سند جدید</h2>
-            <p className="text-xs text-slate-500">پوشه مقصد: {folderName}</p>
+            <p className="text-xs text-slate-500">پوشه مقصد: {resolvedFolderName}</p>
           </div>
           <button
             type="button"
@@ -89,7 +115,30 @@ export const UploadDocumentModal: React.FC<UploadDocumentModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3">
+        <form noValidate onSubmit={handleSubmit} className="space-y-3">
+          {isFolderSelectionMode && writableFolders && (
+            <div>
+              <label
+                htmlFor="upload-destination-folder"
+                className="mb-1 block text-xs font-medium text-slate-700"
+              >
+                پوشه مقصد *
+              </label>
+              <select
+                id="upload-destination-folder"
+                required
+                value={selectedFolderId}
+                onChange={(e) => setSelectedFolderId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              >
+                {writableFolders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folder.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label htmlFor="upload-file" className="mb-1 block text-xs font-medium text-slate-700">
               فایل سند *

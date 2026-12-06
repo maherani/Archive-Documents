@@ -3,8 +3,8 @@ import React from "react";
 import defaultBrandLogo3d from "../assets/brand-logo-3d.png";
 
 export interface BrandLogoSlotProps {
-  /** Renders 72×72 (`desktop`) or 64×64 (`mobile`) 3D logo slot. */
-  size?: "desktop" | "mobile";
+  /** Renders 72×72 (`desktop`), 64×64 (`mobile`), 36×36 (`sidebar`), or 30×30 (`topbar`) 3D logo slot. */
+  size?: "desktop" | "mobile" | "sidebar" | "topbar";
   /** Optional path/URL to override the default offline 3D brand logo asset. */
   logoSrc?: string;
   /** Accessible Persian alt text applied to the brand logo image. */
@@ -29,7 +29,14 @@ export const BrandLogoSlot: React.FC<BrandLogoSlotProps> = ({
   customEmblem,
   className = "",
 }) => {
-  const sizeClasses = size === "mobile" ? "h-16 w-16" : "h-[72px] w-[72px]";
+  const sizeClasses =
+    size === "mobile"
+      ? "h-16 w-16"
+      : size === "sidebar"
+        ? "h-9 w-9"
+        : size === "topbar"
+          ? "h-[30px] w-[30px]"
+          : "h-[72px] w-[72px]";
   const resolvedLogoSrc = logoSrc || defaultBrandLogo3d;
 
   return (
