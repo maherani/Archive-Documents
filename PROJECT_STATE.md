@@ -13,8 +13,8 @@
 - **Project:** Archive-Documents (Standalone Enterprise Document Archiving System)
 - **Methodology:** Strict Spec-Driven Development (SDD) via GitHub Spec Kit
 - **Architecture Principle:** Standalone Archive Box — completely independent custom core, logically isolated and independently operated data/runtime, contract-only external & AI integration, 100% tech-agnostic governance
-- **Current Phase:** Feature `001-core-archival-vault` — **Implementation, Live Deployment Testing & Converge Fixes Complete** on branch `001-core-archival-vault` (`73/73` tasks verified, deployment tested, converge polish applied); ready for final review, commit, and merge into `main`
-- **Last Updated:** 2026-12-03
+- **Current Phase:** Feature `002-vault-ui-redesign` — **Slice 1 (Login Page) Complete & Browser-Verified** on branch `002-vault-ui-redesign` (`24/24` tasks verified: `T001`–`T024`; `v0.1.0` core merged into `main` at `6575c59`)
+- **Last Updated:** 2026-12-06
 
 ### Completed
 
@@ -24,16 +24,19 @@
   - **Identity, Groups & Folder Governance**: Centralized OIDC/JWT boundary (`OidcJwtTokenVerifier` + non-prod RS256 `DevLocalJwtIssuer`), idempotent audited Super Admin bootstrap CLI, users/groups/Group Admin auto-membership & removal guard, strict single-group `404` anti-leakage boundary, arbitrary-depth `folder_closure` hierarchy with Persian/Arabic (`ي/ی`, `ك/ک`) duplicate-sibling prevention, Group Admin folder creation request workflow (with Super Admin name adjustment & rejection), and inherited two-level `READ`/`WRITE` group-to-folder permissions
   - **Atomic Archival Storage, Versioning, Auto-Tagging & Search**: Streaming `libmagic` + OOXML/ODF content inspection, runtime-configurable 50 MB ceiling, opaque UUID-sharded isolated storage with zero-orphan rollback cleanup, informational-only `classification_level`, uploader/Super Admin metadata edit, row-locked `expected_version` optimistic concurrency (`409 VERSION_CONFLICT`), pre-flight SHA-256 verified downloads (`500 INTEGRITY_VERIFICATION_FAILED`), deterministic zero-AI ancestor-path System Tagging & atomic rename/move re-tagging (including Super Admin single-document move), and SQL-authorized multi-tag logical `AND` + Persian/Arabic metadata + Jalali date-range search
   - **RTL/Jalali UI & Complete Immutable Audit**: Full React + TypeScript + Tailwind RTL/Jalali user, Group Admin, and Super Admin tabular panels (`11` Vitest/RTL tests, strict `tsc`, production Vite build), Super Admin global Audit Log (`AUDIT_LOG_INSPECT`), Group Admin strictly folder-scoped activity/document oversight (`GROUP_ACTIVITY_INSPECT`, zero cross-group leakage), sensitive-data log redaction, exact **30 paths / 37 operations** OpenAPI 3.1 parity, and `63` passing backend tests on live PostgreSQL 16
-- Executed live Docker Compose deployment verification (`http://localhost:8080`, PostgreSQL 16 migrations, Super Admin bootstrap, and RS256 dev-token UI login)
+- Executed live Docker Compose deployment verification (`http://localhost:8080`, PostgreSQL 16 migrations, Super Admin bootstrap, and RS256 dev-token UI login) and merged Feature `001-core-archival-vault` into `main` (`6575c59`, tagged `v0.1.0`)
+- Completed, verified, and browser-approved **Feature `002-vault-ui-redesign` — Slice 1 (Login Page)** (`T001`–`T024`) on branch `002-vault-ui-redesign`:
+  - **Persian RTL Deep-Dark Login Page & Shell Isolation**: Delivered full-viewport dark Login Page (`frontend/src/pages/LoginPage.tsx`) with isolated `--vault-*` design tokens (`frontend/src/index.css`, `frontend/tailwind.config.ts`), hiding the `v0.1.0` light header while unauthenticated (`frontend/src/App.tsx`), masked token visibility toggle, inline empty/whitespace validation, duplicate-submit loading lock (including initial saved-token check), dark Persian error banner, zero prohibited links, and unchanged `GET /api/v1/me` authentication contract
+  - **100% Offline Typography, Icons & 3D Brand Logo**: Installed self-hosted `@fontsource/vazirmatn` (`frontend/src/main.tsx`, `frontend/package.json`, `frontend/package-lock.json`), inline offline SVG icons (`frontend/src/components/LoginIcons.tsx`), and transparent `256×256` RGBA 3D brand logo (`frontend/src/assets/brand-logo-3d.png`, `54.33 kB`) wired via local Vite import (`frontend/src/vite-env.d.ts`) into single-point swappable `BrandLogoSlot` (`frontend/src/components/BrandLogoSlot.tsx`) sitting directly over the diffused ambient orange glow with zero external CDN dependencies
+  - **Two-Tier Bearer Token Storage & Full Non-Regression**: Implemented `frontend/src/auth/tokenStorage.ts` (`sessionStorage` default, `localStorage` on Remember-Me, in-memory RAM fallback on `SecurityError`, and dual-storage clear on `401` / Sign-Out); verified `npm run typecheck` (`0` errors), `npm run test -- --run` (`3` files, `22/22` tests passing including `11` new Slice 1 tests in `login_page.test.tsx` and `11` unmodified `v0.1.0` tests), and `npm run build` (offline `.woff2` fonts + `brand-logo-3d-*.png` bundled in `frontend/dist/assets/`) with zero changes to `backend/`, `deploy/`, `specs/001-core-archival-vault/`, or `v0.1.0` authenticated workspace pages
 
 ### Recent Changes
 
-- Applied final **Converge** deployment & documentation fixes on branch `001-core-archival-vault` (no changes to `deploy/.env`, `backend/app`, or `frontend/src`):
-  - `deploy/backend.Dockerfile`: copied `backend/alembic.ini` alongside `backend/alembic` with `--chown=10001:10001` so `alembic upgrade head` runs directly inside the `backend` container without temporary files
-  - `deploy/frontend.Dockerfile`: copied tracked `frontend/package-lock.json` alongside `frontend/package.json` and switched `npm install` to deterministic `npm ci --no-audit --no-fund`
-  - `deploy/.env.example`: quoted `BOOTSTRAP_SUPER_ADMIN_DISPLAY_NAME="System Administrator"` and documented avoiding URL/Compose-breaking characters (`@ : / ? # % $`) in database passwords
-  - `specs/001-core-archival-vault/quickstart.md`: aligned deployment commands with live container execution (direct `alembic upgrade head` + Super Admin bootstrap with `--env-file deploy/.env`, password character warning, and `POST /api/v1/dev/token` Super Admin login instructions)
-- Pruned redundant per-phase Feature `001` execution details and removed completed Slice `001` from `Temporary Planned Roadmap` in `PROJECT_STATE.md` (English / Persian) ahead of merge into `main`
+- Completed **Feature `002-vault-ui-redesign` Slice 1 (`T001`–`T024`)** on branch `002-vault-ui-redesign` (strictly scoped to `frontend/`, `specs/002-vault-ui-redesign/`, and `PROJECT_STATE.md`; zero changes to `backend/`, `deploy/`, `specs/001-core-archival-vault/`, `frontend/src/api/client.ts`, `persian_jalali.test.ts`, or `vault_panel.test.tsx`):
+  - Added SDD artifacts under `specs/002-vault-ui-redesign/` (`spec.md`, `plan.md`, `research.md`, `data-model.md`, `quickstart.md`, `tasks.md`, checklists)
+  - Installed offline `@fontsource/vazirmatn` and added isolated `--vault-*` dark tokens and alpha-aware logo drop-shadow styling in `frontend/src/index.css` and `frontend/tailwind.config.ts`
+  - Implemented `frontend/src/auth/tokenStorage.ts`, `frontend/src/components/LoginIcons.tsx`, `frontend/src/components/BrandLogoSlot.tsx`, `frontend/src/pages/LoginPage.tsx`, `frontend/src/vite-env.d.ts`, updated `frontend/src/App.tsx` and `frontend/src/main.tsx`, and added `frontend/src/__tests__/login_page.test.tsx`
+  - Processed and integrated transparent 3D logo asset `frontend/src/assets/brand-logo-3d.png` (`256×256` RGBA, `54.33 kB`), removed raw source `brand-logo-raw.*`, verified live browser appearance, passed all `typecheck` / `22/22` Vitest / Vite production build gates, and marked `T024` complete
 
 ### Temporary Planned Roadmap (Vertical Slices — Non-Binding)
 
@@ -50,8 +53,8 @@
 
 ### Next Steps
 
-1. Human review and commit of the final converge fixes on branch `001-core-archival-vault`.
-2. Merge `001-core-archival-vault` into `main` upon explicit human approval, then begin Specification for Feature `002` when ready.
+1. Commit Slice 1 (`002-vault-ui-redesign`) cleanly on branch `002-vault-ui-redesign` without merging into `main`.
+2. Await explicit human direction to either begin the next UI redesign slice on `002-vault-ui-redesign` or review/merge Slice 1 into `main`.
 
 ---
 
@@ -62,8 +65,8 @@
 - **پروژه:** Archive-Documents (سامانه مستقل و سازمانی آرشیو اسناد)
 - **روش‌شناسی:** توسعه مبتنی بر مشخصات سخت‌گیرانه (Strict SDD) با GitHub Spec Kit
 - **اصل معماری:** جعبه آرشیو مستقل (Standalone Archive Box) — هسته اختصاصی کاملاً مستقل، داده و زیرساخت ایزوله منطقی با اداره مستقل، ارتباط صرفاً قراردادی با سامانه‌های خارجی و هوش مصنوعی، و حاکمیت ۱۰۰٪ مستقل از تکنولوژی
-- **فاز فعلی:** برش `001-core-archival-vault` — **اتمام پیاده‌سازی، تست استقرار زنده و اعمال اصلاحات نهایی Converge** روی شاخه `001-core-archival-vault` (`73/73` وظیفه راستی‌آزمایی‌شده)؛ آماده بازبینی نهایی، Commit و ادغام در شاخه `main`
-- **آخرین به‌روزرسانی:** 2026-12-03
+- **فاز فعلی:** قابلیت `002-vault-ui-redesign` — **تکمیل و تأیید مرورگری برش ۱ (صفحه ورود)** روی شاخه `002-vault-ui-redesign` (`24/24` وظیفه تکمیل‌شده: `T001`–`T024`؛ هسته `v0.1.0` در `main` با کامیت `6575c59` ادغام شده است)
+- **آخرین به‌روزرسانی:** 2026-12-06
 
 ### موارد تکمیل‌شده
 
@@ -73,16 +76,19 @@
   - **هویت، گروه‌ها و حاکمیت پوشه‌ها:** مرز احراز هویت متمرکز OIDC/JWT (`OidcJwtTokenVerifier` + `DevLocalJwtIssuer` غیرتولیدی)، بوت‌استرپ تکرارپذیر و ممیزی‌شده Super Admin، مدیریت کاربران/گروه‌ها/عضویت خودکار و گارد حذف Group Admin، مرز `404` ضدنشت تک‌گروهی، سلسله‌مراتب `folder_closure` با یکتایی نرمال‌سازی‌شده فارسی/عربی (`ي/ی` و `ك/ک`)، فرآیند درخواست ایجاد پوشه Group Admin (با اصلاح نام و رد Super Admin) و مجوزهای ارثی دوسطحی `READ`/`WRITE`
   - **ذخیره‌سازی اتمی، نسخه‌بندی، برچسب‌گذاری خودکار و جست‌وجو:** بازرسی واقعی محتوا (`libmagic` + مانیفست OOXML/ODF)، سقف ۵۰ مگابایت زمان اجرا، ذخیره‌سازی ایزوله با مسیر مبهم UUID و پاک‌سازی یتیم‌ها، `classification_level` صرفاً اطلاع‌رسانی، ویرایش فراداده برای بارگذار اصلی/Super Admin، نسخه‌بندی هم‌زمان با قفل سطری و `expected_version` (`409 VERSION_CONFLICT`)، دانلود با راستی‌آزمایی پیش‌ازارسال SHA-256 (`500 INTEGRITY_VERIFICATION_FAILED`)، برچسب‌گذاری قطعی و بدون هوش مصنوعی نیاکان با بازمحاسبه اتمی در تغییر نام/جابه‌جایی پوشه و سند، و جست‌وجوی مجاز SQL با منطق `AND` چندبرچسبی + فراداده‌های فارسی/عربی + بازه تاریخ جلالی
   - **پنل فارسی/جلالی و ممیزی کامل تغییرناپذیر:** پنل‌های جدولی RTL/جلالی React + TypeScript + Tailwind برای کاربر، مدیر گروه و مدیر ارشد (`11` تست Vitest/RTL، `tsc` سخت‌گیرانه و ساخت تولیدی Vite)، گزارش ممیزی سراسری Super Admin (`AUDIT_LOG_INSPECT`)، دید محدودبه‌گروه Group Admin بدون نشت بین‌گروهی (`GROUP_ACTIVITY_INSPECT`)، پالایش داده‌های حساس از لاگ، انطباق دقیق **۳۰ مسیر / ۳۷ عملیات** OpenAPI 3.1 و `63` تست سبز بک‌اند روی PostgreSQL 16 زنده
-- انجام تست زنده استقرار Docker Compose (`http://localhost:8080`، مهاجرت PostgreSQL 16، بوت‌استرپ Super Admin و ورود با توکن RS256 توسعه‌ای)
+- انجام تست زنده استقرار Docker Compose (`http://localhost:8080`، مهاجرت PostgreSQL 16، بوت‌استرپ Super Admin و ورود با توکن RS256 توسعه‌ای) و ادغام قابلیت `001-core-archival-vault` در شاخه `main` (`6575c59`، تگ `v0.1.0`)
+- تکمیل، راستی‌آزمایی و تأیید بصری **قابلیت `002-vault-ui-redesign` — برش ۱ (صفحه ورود)** (`T001`–`T024`) روی شاخه `002-vault-ui-redesign`:
+  - **صفحه ورود تاریک RTL فارسی و جداسازی پوسته:** پیاده‌سازی صفحه ورود تمام‌صفحه تاریک (`frontend/src/pages/LoginPage.tsx`) با توکن‌های ایزوله `--vault-*` (`frontend/src/index.css` و `frontend/tailwind.config.ts`)، مخفی‌سازی کامل هدر روشن `v0.1.0` در حالت غیرمجاز (`frontend/src/App.tsx`)، دکمه نمایش/مخفی‌سازی توکن، اعتبارسنجی درون‌صفحه‌ای ورودی خالی/فضای خالی، قفل ارسال هم‌زمان در حالت بارگذاری (شامل بررسی نشست ذخیره‌شده در شروع)، بنر خطای فارسی تاریک، حذف کامل لینک‌های غیرمجاز و حفظ بی‌تغییر قرارداد احراز هویت `GET /api/v1/me`
+  - **تایپوگرافی، آیکون‌ها و لوگوی سه‌بعدی ۱۰۰٪ آفلاین:** نصب فونت آفلاین `@fontsource/vazirmatn` (`frontend/src/main.tsx`، `frontend/package.json` و `frontend/package-lock.json`)، آیکون‌های SVG درون‌خطی آفلاین (`frontend/src/components/LoginIcons.tsx`) و لوگوی سه‌بعدی شفاف `brand-logo-3d.png` (`256×256` RGBA، حجم `54.33 kB`) متصل‌شده از طریق import محلی Vite (`frontend/src/vite-env.d.ts`) در `BrandLogoSlot` (`frontend/src/components/BrandLogoSlot.tsx`) با قابلیت تعویض تک‌نقطه‌ای روی هاله درخشش نارنجی بدون هیچ لینک CDN خارجی
+  - **ذخیره‌سازی دوسطحی توکن و عدم رگرسیون کامل:** پیاده‌سازی `frontend/src/auth/tokenStorage.ts` (`sessionStorage` پیش‌فرض، `localStorage` با «مرا به خاطر بسپار»، پشتیبان حافظه RAM در صورت `SecurityError` و پاک‌سازی دوسطحی در `401` و «خروج»)؛ پاس شدن کامل `npm run typecheck` (`0` خطا)، `npm run test -- --run` (`3` فایل، `22/22` تست سبز شامل `11` تست جدید برش ۱ در `login_page.test.tsx` و `11` تست بدون تغییر `v0.1.0`) و `npm run build` (بسته‌بندی آفلاین فونت‌های `.woff2` و `brand-logo-3d-*.png` در `frontend/dist/assets/`) با صفر تغییر در `backend/`، `deploy/`، `specs/001-core-archival-vault/` و صفحات احراز هویت‌شده `v0.1.0`
 
 ### تغییرات اخیر
 
-- اعمال اصلاحات نهایی مرحلهٔ **Converge** روی شاخه `001-core-archival-vault` (بدون تغییر در `deploy/.env`، `backend/app` و `frontend/src`):
-  - `deploy/backend.Dockerfile`: کپی کردن `backend/alembic.ini` در کنار `backend/alembic` با `--chown=10001:10001` برای اجرای مستقیم `alembic upgrade head` داخل کانتینر بک‌اند بدون فایل موقت
-  - `deploy/frontend.Dockerfile`: کپی کردن فایل ردیابی‌شدهٔ `frontend/package-lock.json` کنار `frontend/package.json` و تغییر `npm install` به `npm ci --no-audit --no-fund`
-  - `deploy/.env.example`: قرار دادن مقدار دارای فاصله (`BOOTSTRAP_SUPER_ADMIN_DISPLAY_NAME="System Administrator"`) داخل گیومه و افزودن یادداشت پرهیز از کاراکترهای شکنندهٔ URL/Compose (`@ : / ? # % $`) در رمزهای دیتابیس
-  - `specs/001-core-archival-vault/quickstart.md`: همگام‌سازی دستورات استقرار با رفتار واقعی (اجرای مستقیم `alembic upgrade head` و بوت‌استرپ با `--env-file deploy/.env` بدون نیاز به `source deploy/.env`، هشدار کاراکترهای رمز، و روش تولید توکن ورود Super Admin از `POST /api/v1/dev/token`)
-- هرس جزئیات زائد اجرایی فازبه‌فاز برش `001` و حذف برش تکمیل‌شدهٔ `001` از نقشه راه موقت در `PROJECT_STATE.md` (انگلیسی و فارسی) پیش از ادغام در شاخه `main`
+- تکمیل **برش ۱ قابلیت `002-vault-ui-redesign` (`T001`–`T024`)** روی شاخه `002-vault-ui-redesign` (محدود به `frontend/`، `specs/002-vault-ui-redesign/` و `PROJECT_STATE.md`؛ صفر تغییر در `backend/`، `deploy/`، `specs/001-core-archival-vault/`، `frontend/src/api/client.ts`، `persian_jalali.test.ts` و `vault_panel.test.tsx`):
+  - افزودن مستندات SDD در `specs/002-vault-ui-redesign/` (`spec.md`، `plan.md`، `research.md`، `data-model.md`، `quickstart.md`، `tasks.md` و چک‌لیست‌ها)
+  - نصب فونت آفلاین `@fontsource/vazirmatn` و تعریف توکن‌های تاریک `--vault-*` و سایه شفاف لوگو در `frontend/src/index.css` و `frontend/tailwind.config.ts`
+  - پیاده‌سازی `frontend/src/auth/tokenStorage.ts`، `frontend/src/components/LoginIcons.tsx`، `frontend/src/components/BrandLogoSlot.tsx`، `frontend/src/pages/LoginPage.tsx`، `frontend/src/vite-env.d.ts`، به‌روزرسانی `frontend/src/App.tsx` و `frontend/src/main.tsx` و افزودن `frontend/src/__tests__/login_page.test.tsx`
+  - تولید و اتصال لوگوی سه‌بعدی شفاف `frontend/src/assets/brand-logo-3d.png` (`256×256` RGBA، `54.33 kB`)، حذف فایل خام `brand-logo-raw.*`، تأیید بصری در مرورگر، سبز بودن دروازه‌های `typecheck` / `22/22` Vitest / `vite build` و تکمیل `T024`
 
 ### نقشه راه موقت برش‌های عمودی (غیرالزام‌آور)
 
@@ -99,5 +105,5 @@
 
 ### مراحل بعدی
 
-1. بازبینی نهایی و ثبت Commit اصلاحات مرحلهٔ Converge روی شاخه `001-core-archival-vault`.
-2. ادغام شاخه `001-core-archival-vault` در `main` پس از تأیید صریح انسانی، و سپس آغاز تدوین Specification قابلیت `002`.
+1. ثبت Commit پایدار برش ۱ روی شاخه `002-vault-ui-redesign` (بدون ادغام در `main`).
+2. انتظار برای تصمیم مالک پروژه جهت آغاز برش بعدی بازطراحی رابط کاربری یا بازبینی و ادغام برش ۱ در شاخه `main`.
