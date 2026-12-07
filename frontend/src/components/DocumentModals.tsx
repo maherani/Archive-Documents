@@ -8,10 +8,13 @@ import {
   type DocumentUploadInput,
   type DocumentVersionResponse,
   type FolderResponse,
+  type MeResponse,
 } from "../api/client";
-import { formatJalaliDateTimeFromIso, parseJalaliDate } from "../utils/jalali";
+import { deriveDocumentFolderPath } from "../utils/inspectorFormatters";
+import { parseJalaliDate } from "../utils/jalali";
 import { toPersianDigits } from "../utils/persian";
 import { ClassificationSelect } from "./ClassificationBadge";
+import { DocumentInspectorDrawer, type InspectorTab } from "./DocumentInspectorDrawer";
 import { SystemTagChips } from "./SystemTagChips";
 
 interface UploadDocumentModalProps {
@@ -571,95 +574,61 @@ export const NewVersionModal: React.FC<NewVersionModalProps> = ({
   );
 };
 
-interface VersionHistoryDrawerProps {
+const LEGACY_FALLBACK_ME: MeResponse = {
+  user: {
+    id: "",
+    external_subject: "",
+    username: "",
+    display_name: "",
+    email: null,
+    is_super_admin: false,
+    is_active: true,
+    created_at: "",
+  },
+  groups: [],
+  administered_group_ids: [],
+};
+
+export interface VersionHistoryDrawerProps {
   document: DocumentResponse;
   versions: readonly DocumentVersionResponse[];
   loading: boolean;
   onClose: () => void;
   onDownloadVersion: (documentId: string, versionId: string) => Promise<void>;
+  me?: MeResponse;
 }
 
+/**
+ * Backward-compatible adapter delegating legacy `VersionHistoryDrawer` imports
+ * to the Slice 3 dark two-tab `DocumentInspectorDrawer` in `"versions"` mode.
+ */
 export const VersionHistoryDrawer: React.FC<VersionHistoryDrawerProps> = ({
   document,
   versions,
   loading,
   onClose,
   onDownloadVersion,
+  me = LEGACY_FALLBACK_ME,
 }) => {
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="تاریخچه نسخه‌های سند"
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
-    >
-      <div className="flex h-full w-full max-w-xl flex-col bg-white p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">تاریخچه نسخه‌های تغییرناپذیر</h2>
-            <p className="text-xs text-slate-500">
-              شماره سند: {document.document_number} — مرجع: {document.document_source}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100"
-          >
-            بستن
-          </button>
-        </div>
+  const [activeTab, setActiveTab] = useState<InspectorTab>("versions");
 
-        {loading ? (
-          <p className="py-8 text-center text-sm text-slate-500">در حال دریافت تاریخچه نسخه‌ها...</p>
-        ) : versions.length === 0 ? (
-          <p className="py-8 text-center text-sm text-slate-500">نسخه‌ای ثبت نشده است.</p>
-        ) : (
-          <div className="overflow-y-auto">
-            <table className="w-full border-collapse text-right text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
-                  <th className="p-2.5">نسخه</th>
-                  <th className="p-2.5">نام فایل</th>
-                  <th className="p-2.5">تاریخ ثبت (شمسی)</th>
-                  <th className="p-2.5">اثرانگشت SHA-256</th>
-                  <th className="p-2.5">عملیات</th>
-                </tr>
-              </thead>
-              <tbody>
-                {versions.map((ver) => (
-                  <tr key={ver.id} className="border-b border-slate-100 hover:bg-slate-50">
-                    <td className="tabular-cell p-2.5 font-semibold">
-                      v{toPersianDigits(ver.version_number)}
-                    </td>
-                    <td className="p-2.5">
-                      <div className="font-medium text-slate-800">{ver.original_filename}</div>
-                      <div className="text-xs text-slate-500">
-                        {ver.detected_content_type} • {toPersianDigits(ver.size_bytes)} بایت
-                      </div>
-                    </td>
-                    <td className="tabular-cell p-2.5 text-xs text-slate-700" dir="ltr">
-                      {formatJalaliDateTimeFromIso(ver.created_at, { persianDigits: true })}
-                    </td>
-                    <td className="p-2.5 font-mono text-xs text-slate-600" dir="ltr">
-                      {ver.sha256_digest.slice(0, 12)}…
-                    </td>
-                    <td className="p-2.5">
-                      <button
-                        type="button"
-                        onClick={() => void onDownloadVersion(document.id, ver.id)}
-                        className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
-                      >
-                        دانلود راستی‌آزمایی‌شده
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
+  return (
+    <DocumentInspectorDrawer
+      document={document}
+      me={me}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      versions={versions}
+      versionsLoading={loading}
+      versionsError={null}
+      onRetryVersions={() => {}}
+      folderPath={deriveDocumentFolderPath(document, [])}
+      downloadingTarget={null}
+      actionError={null}
+      actionSuccess={null}
+      onClose={onClose}
+      onDownloadCurrent={(docId) => onDownloadVersion(docId, document.latest_version_id)}
+      onDownloadVersion={onDownloadVersion}
+    />
   );
 };

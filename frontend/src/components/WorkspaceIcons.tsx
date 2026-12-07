@@ -464,3 +464,34 @@ export const FilterIcon: React.FC<WorkspaceIconProps> = ({ className = "h-3.5 w-
     <path d="M4 5.5h16l-6.2 7.2v5.3l-3.6 1.5v-6.8L4 5.5Z" />
   </svg>
 );
+
+export const CopyIcon: React.FC<WorkspaceIconProps> = ({ className = "h-3.5 w-3.5" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" />
+  </svg>
+);
+
+export const SpinnerIcon: React.FC<WorkspaceIconProps> = ({ className = "h-3.5 w-3.5" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.2}
+    strokeLinecap="round"
+    aria-hidden="true"
+    className={`animate-spin motion-reduce:animate-none ${className}`}
+  >
+    <circle cx="12" cy="12" r="9" strokeOpacity={0.25} />
+    <path d="M21 12a9 9 0 0 0-9-9" />
+  </svg>
+);

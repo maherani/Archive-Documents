@@ -35,6 +35,7 @@ export interface VaultDocumentsTableProps {
   onSelectTag: (tag: string) => void;
   onDownload: (documentId: string) => void;
   onOpenHistory: (doc: DocumentResponse) => void;
+  onOpenDetails?: (doc: DocumentResponse) => void;
   onOpenNewVersion: (doc: DocumentResponse) => void;
   onOpenMetadataEdit: (doc: DocumentResponse) => void;
 }
@@ -63,6 +64,7 @@ export const VaultDocumentsTable: React.FC<VaultDocumentsTableProps> = ({
   onSelectTag,
   onDownload,
   onOpenHistory,
+  onOpenDetails,
   onOpenNewVersion,
   onOpenMetadataEdit,
 }) => {
@@ -243,12 +245,15 @@ export const VaultDocumentsTable: React.FC<VaultDocumentsTableProps> = ({
                       <FileDocIcon className="h-3.5 w-3.5" />
                     </span>
                     <div className="min-w-0">
-                      <div
+                      <button
+                        type="button"
+                        data-inspector-trigger-id={`doc-details-mobile-${doc.id}`}
                         title={doc.document_number}
-                        className="tabular-cell truncate text-[13px] font-semibold text-[var(--vault-workspace-text-primary)]"
+                        onClick={() => (onOpenDetails ? onOpenDetails(doc) : onOpenHistory(doc))}
+                        className="tabular-cell block max-w-full truncate rounded text-right text-[13px] font-semibold text-[var(--vault-workspace-text-primary)] transition hover:text-[var(--vault-accent-orange-start)] hover:underline vault-focus-ring"
                       >
                         {doc.document_number}
-                      </div>
+                      </button>
                       {doc.description && (
                         <div
                           title={doc.description}
@@ -304,6 +309,7 @@ export const VaultDocumentsTable: React.FC<VaultDocumentsTableProps> = ({
                   <button
                     type="button"
                     aria-label="نسخه‌ها"
+                    data-inspector-trigger-id={`doc-history-mobile-${doc.id}`}
                     onClick={() => onOpenHistory(doc)}
                     className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-[8px] py-[4px] text-[10px] font-medium text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
                   >
@@ -453,12 +459,15 @@ export const VaultDocumentsTable: React.FC<VaultDocumentsTableProps> = ({
                             <FileDocIcon className="h-4 w-4" />
                           </span>
                           <div className="min-w-0">
-                            <div
+                            <button
+                              type="button"
+                              data-inspector-trigger-id={`doc-details-${doc.id}`}
                               title={doc.document_number}
-                              className="tabular-cell max-w-[220px] truncate text-[13px] font-semibold leading-5 text-[var(--vault-workspace-text-primary)]"
+                              onClick={() => (onOpenDetails ? onOpenDetails(doc) : onOpenHistory(doc))}
+                              className="tabular-cell block max-w-[220px] truncate rounded text-right text-[13px] font-semibold leading-5 text-[var(--vault-workspace-text-primary)] transition hover:text-[var(--vault-accent-orange-start)] hover:underline vault-focus-ring"
                             >
                               {doc.document_number}
-                            </div>
+                            </button>
                             {doc.description && (
                               <div
                                 title={doc.description}
@@ -532,6 +541,7 @@ export const VaultDocumentsTable: React.FC<VaultDocumentsTableProps> = ({
                           <button
                             type="button"
                             aria-label="نسخه‌ها"
+                            data-inspector-trigger-id={`doc-history-${doc.id}`}
                             title="مشاهده تاریخچه نسخه‌ها"
                             onClick={() => onOpenHistory(doc)}
                             className="flex h-[28px] w-[28px] items-center justify-center rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"

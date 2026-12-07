@@ -13,15 +13,20 @@ import {
   type PaginationMeta,
 } from "../api/client";
 import {
+  DocumentInspectorDrawer,
+  type InspectorDownloadTarget,
+  type InspectorTab,
+} from "../components/DocumentInspectorDrawer";
+import {
   MetadataEditModal,
   NewVersionModal,
   UploadDocumentModal,
-  VersionHistoryDrawer,
 } from "../components/DocumentModals";
 import type { QuickSearchField } from "../components/TopHeaderBar";
 import { VaultDocumentsTable } from "../components/VaultDocumentsTable";
 import { VaultFilterBar } from "../components/VaultFilterBar";
 import { VaultToolbar } from "../components/VaultToolbar";
+import { deriveDocumentFolderPath } from "../utils/inspectorFormatters";
 import {
   type JalaliRangeValidation,
   validateJalaliDateRange,
@@ -111,17 +116,24 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
-  // Active modals & drawers
+  // Active modals & Document Inspector drawer (Slice 3)
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [editingDoc, setEditingDoc] = useState<DocumentResponse | null>(null);
   const [versioningDoc, setVersioningDoc] = useState<DocumentResponse | null>(null);
-  const [historyDoc, setHistoryDoc] = useState<DocumentResponse | null>(null);
-  const [historyVersions, setHistoryVersions] = useState<DocumentVersionResponse[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [inspectorDoc, setInspectorDoc] = useState<DocumentResponse | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("versions");
+  const [inspectorVersions, setInspectorVersions] = useState<DocumentVersionResponse[]>([]);
+  const [inspectorVersionsLoading, setInspectorVersionsLoading] = useState(false);
+  const [inspectorVersionsError, setInspectorVersionsError] = useState<string | null>(null);
+  const [inspectorDownloadingTarget, setInspectorDownloadingTarget] =
+    useState<InspectorDownloadTarget>(null);
+  const [inspectorActionError, setInspectorActionError] = useState<string | null>(null);
+  const [inspectorActionSuccess, setInspectorActionSuccess] = useState<string | null>(null);
 
-  // Monotonic request-sequence guards preventing stale out-of-order responses from overwriting newer filters.
+  // Monotonic request-sequence guards preventing stale out-of-order responses from overwriting newer filters or documents.
   const docsRequestSeqRef = useRef<number>(0);
   const foldersRequestSeqRef = useRef<number>(0);
+  const inspectorRequestSeqRef = useRef<number>(0);
   const lastHandledQuickSearchSeqRef = useRef<number>(0);
   const lastQuickSearchFieldRef = useRef<QuickSearchField | null>(null);
 
@@ -174,7 +186,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   );
 
   const loadDocuments = useCallback(
-    async (overrides?: LoadDocumentsOverrides) => {
+    async (overrides?: LoadDocumentsOverrides): Promise<DocumentResponse[] | null> => {
       const targetPage = overrides?.page ?? docPage;
       const targetFolderId =
         overrides && "folderId" in overrides ? overrides.folderId : activeFolder?.id;
@@ -202,7 +214,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
         : validateJalaliDateRange(targetDateFrom, targetDateTo);
       if (!rangeCheck.ok) {
         setBannerError(rangeCheck.error);
-        return;
+        return null;
       }
 
       const seq = ++docsRequestSeqRef.current;
@@ -226,7 +238,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
           page_size: 20,
         });
         if (seq !== docsRequestSeqRef.current) {
-          return;
+          return null;
         }
         setDocuments(res.items);
         setDocPagination(res.pagination);
@@ -234,17 +246,19 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
         if (onVaultTotalCountChange) {
           onVaultTotalCountChange(res.pagination.total_items);
         }
+        return res.items;
       } catch (err) {
         if (seq !== docsRequestSeqRef.current) {
-          return;
+          return null;
         }
         if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
           onUnauthorized(err.persianMessage);
-          return;
+          return null;
         }
         setDocsError(
           err instanceof ApiClientError ? err.persianMessage : "خطا در جست‌وجوی اسناد.",
         );
+        return null;
       } finally {
         if (seq === docsRequestSeqRef.current) {
           setDocsLoading(false);
@@ -379,24 +393,91 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     setBreadcrumbs((prev) => [...prev, folder]);
   };
 
-  const handleOpenHistory = async (doc: DocumentResponse) => {
-    setHistoryDoc(doc);
-    setHistoryLoading(true);
-    setHistoryVersions([]);
+  const fetchInspectorVersions = useCallback(
+    async (documentId: string) => {
+      const seq = ++inspectorRequestSeqRef.current;
+      setInspectorVersionsLoading(true);
+      setInspectorVersionsError(null);
+      try {
+        const res = await client.listDocumentVersions(documentId);
+        if (seq !== inspectorRequestSeqRef.current) {
+          return;
+        }
+        setInspectorVersions(res.items);
+      } catch (err) {
+        if (seq !== inspectorRequestSeqRef.current) {
+          return;
+        }
+        if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
+          onUnauthorized(err.persianMessage);
+          return;
+        }
+        // Keep the inspector drawer open on non-401 failures so users can retry inline (FR-009).
+        setInspectorVersionsError(
+          err instanceof ApiClientError ? err.persianMessage : "خطا در دریافت تاریخچه نسخه‌ها.",
+        );
+      } finally {
+        if (seq === inspectorRequestSeqRef.current) {
+          setInspectorVersionsLoading(false);
+        }
+      }
+    },
+    [client, onUnauthorized],
+  );
+
+  const handleOpenInspector = (doc: DocumentResponse, initialTab: InspectorTab) => {
+    setInspectorDoc(doc);
+    setInspectorTab(initialTab);
+    setInspectorActionError(null);
+    setInspectorActionSuccess(null);
+    setInspectorDownloadingTarget(null);
+    setInspectorVersions([]);
+    void fetchInspectorVersions(doc.id);
+  };
+
+  const handleCloseInspector = () => {
+    // Invalidate any in-flight version fetch so delayed responses never repopulate state after close.
+    inspectorRequestSeqRef.current += 1;
+    setInspectorDoc(null);
+    setInspectorVersions([]);
+    setInspectorVersionsLoading(false);
+    setInspectorVersionsError(null);
+    setInspectorDownloadingTarget(null);
+    setInspectorActionError(null);
+    setInspectorActionSuccess(null);
+  };
+
+  const handleInspectorDownload = async (documentId: string, versionId?: string) => {
+    const target: InspectorDownloadTarget = versionId ?? "current";
+    if (inspectorDownloadingTarget === target) {
+      return;
+    }
+    setInspectorDownloadingTarget(target);
+    setInspectorActionError(null);
+    setInspectorActionSuccess(null);
     try {
-      const res = await client.listDocumentVersions(doc.id);
-      setHistoryVersions(res.items);
+      const result = await client.downloadDocument(documentId, versionId);
+      const url = URL.createObjectURL(result.blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = result.filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      setInspectorActionSuccess(
+        `فایل «${result.filename}» پس از راستی‌آزمایی SHA-256 آماده دانلود شد.`,
+      );
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
         onUnauthorized(err.persianMessage);
         return;
       }
-      setBannerError(
-        err instanceof ApiClientError ? err.persianMessage : "خطا در دریافت تاریخچه نسخه‌ها.",
+      setInspectorActionError(
+        err instanceof ApiClientError ? err.persianMessage : "خطا در دانلود فایل.",
       );
-      setHistoryDoc(null);
     } finally {
-      setHistoryLoading(false);
+      setInspectorDownloadingTarget((current) => (current === target ? null : current));
     }
   };
 
@@ -435,8 +516,9 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     documentId: string,
     payload: DocumentMetadataUpdateInput,
   ) => {
-    await client.updateDocumentMetadata(documentId, payload);
+    const updatedDoc = await client.updateDocumentMetadata(documentId, payload);
     setBannerSuccess("فراداده سند با موفقیت به‌روزرسانی شد.");
+    setInspectorDoc((prev) => (prev && prev.id === documentId ? updatedDoc : prev));
     await loadDocuments({ page: docPage });
   };
 
@@ -445,9 +527,56 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     file: File,
     expectedVersion: number,
   ) => {
-    await client.uploadDocumentVersion(documentId, { file, expected_version: expectedVersion });
+    const createdVersion = await client.uploadDocumentVersion(documentId, {
+      file,
+      expected_version: expectedVersion,
+    });
     setBannerSuccess("نسخه جدید تغییرناپذیر با موفقیت ثبت شد.");
-    await loadDocuments({ page: docPage });
+    const isInspectingDoc = inspectorDoc?.id === documentId;
+    if (isInspectingDoc) {
+      setInspectorDoc((prev) =>
+        prev && prev.id === documentId
+          ? {
+              ...prev,
+              current_version_number: createdVersion.version_number,
+              latest_version_id: createdVersion.id,
+              updated_at: createdVersion.created_at,
+            }
+          : prev,
+      );
+    }
+    const [refreshedItems] = await Promise.all([
+      loadDocuments({ page: docPage }),
+      isInspectingDoc ? fetchInspectorVersions(documentId) : Promise.resolve(),
+    ]);
+    if (isInspectingDoc && refreshedItems) {
+      const matched = refreshedItems.find((d) => d.id === documentId);
+      if (matched) {
+        setInspectorDoc(matched);
+      }
+    }
+  };
+
+  const handleNewVersionConflictRefresh = async () => {
+    const refreshedItems = await loadDocuments({ page: docPage });
+    if (inspectorDoc) {
+      const targetId = inspectorDoc.id;
+      const matched = refreshedItems?.find((d) => d.id === targetId);
+      if (matched) {
+        setInspectorDoc(matched);
+      } else {
+        try {
+          const latestDoc = await client.getDocument(targetId);
+          setInspectorDoc((prev) => (prev && prev.id === targetId ? latestDoc : prev));
+        } catch (err) {
+          if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
+            onUnauthorized(err.persianMessage);
+            return;
+          }
+        }
+      }
+      await fetchInspectorVersions(targetId);
+    }
   };
 
   const hasActiveFilters =
@@ -532,7 +661,8 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
           onPageChange={(nextPage) => void loadDocuments({ page: nextPage })}
           onSelectTag={handleAddTag}
           onDownload={(docId) => void handleDownload(docId)}
-          onOpenHistory={(doc) => void handleOpenHistory(doc)}
+          onOpenDetails={(doc) => handleOpenInspector(doc, "details")}
+          onOpenHistory={(doc) => handleOpenInspector(doc, "versions")}
           onOpenNewVersion={(doc) => setVersioningDoc(doc)}
           onOpenMetadataEdit={(doc) => setEditingDoc(doc)}
         />
@@ -574,17 +704,35 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
           document={versioningDoc}
           onClose={() => setVersioningDoc(null)}
           onSubmit={handleNewVersionSubmit}
-          onRefreshRequested={() => loadDocuments({ page: docPage })}
+          onRefreshRequested={handleNewVersionConflictRefresh}
         />
       )}
 
-      {historyDoc && (
-        <VersionHistoryDrawer
-          document={historyDoc}
-          versions={historyVersions}
-          loading={historyLoading}
-          onClose={() => setHistoryDoc(null)}
-          onDownloadVersion={(docId, verId) => handleDownload(docId, verId)}
+      {inspectorDoc && (
+        <DocumentInspectorDrawer
+          document={inspectorDoc}
+          me={me}
+          activeTab={inspectorTab}
+          onTabChange={setInspectorTab}
+          versions={inspectorVersions}
+          versionsLoading={inspectorVersionsLoading}
+          versionsError={inspectorVersionsError}
+          onRetryVersions={() => void fetchInspectorVersions(inspectorDoc.id)}
+          folderPath={deriveDocumentFolderPath(inspectorDoc, breadcrumbs)}
+          downloadingTarget={inspectorDownloadingTarget}
+          actionError={inspectorActionError}
+          actionSuccess={inspectorActionSuccess}
+          onDismissFeedback={() => {
+            setInspectorActionError(null);
+            setInspectorActionSuccess(null);
+          }}
+          hasStackedModal={Boolean(editingDoc || versioningDoc)}
+          onClose={handleCloseInspector}
+          onDownloadCurrent={(docId) => handleInspectorDownload(docId)}
+          onDownloadVersion={(docId, verId) => handleInspectorDownload(docId, verId)}
+          onOpenNewVersion={(doc) => setVersioningDoc(doc)}
+          onOpenMetadataEdit={(doc) => setEditingDoc(doc)}
+          onSelectTag={handleAddTag}
         />
       )}
     </div>

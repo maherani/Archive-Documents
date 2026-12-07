@@ -1,4 +1,9 @@
-import type { EffectivePermission, FolderResponse } from "../api/client";
+import type {
+  DocumentResponse,
+  EffectivePermission,
+  FolderResponse,
+  MeResponse,
+} from "../api/client";
 
 export type UploadCapabilityMode = "active_folder" | "select_folder" | "read_only";
 
@@ -107,5 +112,57 @@ export function computeUploadCapability({
     mode: "read_only",
     targetFolder: null,
     selectableFolders: [],
+  };
+}
+
+export interface InspectorCapabilities {
+  /** True iff effective permission is WRITE or ADMIN. */
+  canWrite: boolean;
+  /** True strictly for Super Admin or the original uploader with WRITE/ADMIN. */
+  canEditMetadata: boolean;
+  /** Governs the sole #F26513 primary CTA in the Sticky Footer (max 1 orange CTA per persona). */
+  footerPrimaryAction: "new_version" | "download";
+  /** True iff Sticky Footer renders secondary «دانلود نسخه جاری» beside orange «+ بارگذاری نسخه جدید». */
+  showSecondaryDownload: boolean;
+  /** True iff effective permission is strictly READ. */
+  isReadOnly: boolean;
+  /** Persian permission label displayed in the sticky drawer header. */
+  permissionBadgeLabel: string;
+  /** Visual semantic tone for the header permission badge. */
+  permissionBadgeTone: "muted" | "info";
+}
+
+/**
+ * Pure Slice 3 RBAC capability evaluator (Q2 / FR-005 / FR-007 / FR-011).
+ *
+ * UI controls reflect server-verified `MeResponse` and `DocumentResponse.effective_permission`
+ * strictly as UX hints while backend endpoints enforce all authorization checks:
+ * - `WRITE`/`ADMIN`: primary orange footer CTA = «+ بارگذاری نسخه جدید» beside secondary «دانلود نسخه جاری».
+ * - `READ`: all write/edit controls hidden; «دانلود نسخه جاری» promoted to the sole orange footer CTA.
+ * - «ویرایش فراداده» inside Tab 1: visible strictly for Super Admin or original uploader with `WRITE`/`ADMIN`.
+ */
+export function computeInspectorCapabilities(
+  me: MeResponse,
+  document: Pick<DocumentResponse, "effective_permission" | "uploaded_by">,
+): InspectorCapabilities {
+  const canWrite = isWritablePermission(document.effective_permission);
+  const canEditMetadata =
+    me.user.is_super_admin || (document.uploaded_by === me.user.id && canWrite);
+
+  const permissionBadgeLabel =
+    document.effective_permission === "ADMIN"
+      ? "دسترسی کامل (ADMIN)"
+      : document.effective_permission === "WRITE"
+        ? "قابل ویرایش (WRITE)"
+        : "فقط‌خواندنی (READ)";
+
+  return {
+    canWrite,
+    canEditMetadata,
+    footerPrimaryAction: canWrite ? "new_version" : "download",
+    showSecondaryDownload: canWrite,
+    isReadOnly: !canWrite,
+    permissionBadgeLabel,
+    permissionBadgeTone: canWrite ? "info" : "muted",
   };
 }
