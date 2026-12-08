@@ -31,6 +31,7 @@ import {
   type JalaliRangeValidation,
   validateJalaliDateRange,
 } from "../utils/jalali";
+import { isUnauthorizedError } from "../utils/modalValidation";
 import { normalizeFa, normalizeTagList } from "../utils/persian";
 import {
   computeUploadCapability,
@@ -507,7 +508,15 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   };
 
   const handleUploadSubmit = async (input: DocumentUploadInput) => {
-    await client.uploadDocument(input);
+    try {
+      await client.uploadDocument(input);
+    } catch (err) {
+      if (isUnauthorizedError(err) && onUnauthorized) {
+        onUnauthorized(err.persianMessage);
+        return;
+      }
+      throw err;
+    }
     setBannerSuccess("سند جدید با موفقیت بارگذاری و برچسب‌گذاری شد.");
     await loadDocuments({ page: 1 });
   };
@@ -516,7 +525,16 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     documentId: string,
     payload: DocumentMetadataUpdateInput,
   ) => {
-    const updatedDoc = await client.updateDocumentMetadata(documentId, payload);
+    let updatedDoc: DocumentResponse;
+    try {
+      updatedDoc = await client.updateDocumentMetadata(documentId, payload);
+    } catch (err) {
+      if (isUnauthorizedError(err) && onUnauthorized) {
+        onUnauthorized(err.persianMessage);
+        return;
+      }
+      throw err;
+    }
     setBannerSuccess("فراداده سند با موفقیت به‌روزرسانی شد.");
     setInspectorDoc((prev) => (prev && prev.id === documentId ? updatedDoc : prev));
     await loadDocuments({ page: docPage });
@@ -527,10 +545,19 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     file: File,
     expectedVersion: number,
   ) => {
-    const createdVersion = await client.uploadDocumentVersion(documentId, {
-      file,
-      expected_version: expectedVersion,
-    });
+    let createdVersion: DocumentVersionResponse;
+    try {
+      createdVersion = await client.uploadDocumentVersion(documentId, {
+        file,
+        expected_version: expectedVersion,
+      });
+    } catch (err) {
+      if (isUnauthorizedError(err) && onUnauthorized) {
+        onUnauthorized(err.persianMessage);
+        return;
+      }
+      throw err;
+    }
     setBannerSuccess("نسخه جدید تغییرناپذیر با موفقیت ثبت شد.");
     const isInspectingDoc = inspectorDoc?.id === documentId;
     if (isInspectingDoc) {
@@ -557,26 +584,58 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     }
   };
 
-  const handleNewVersionConflictRefresh = async () => {
+  const handleNewVersionConflictRefresh = async (): Promise<number | undefined> => {
+    const targetDocId = versioningDoc?.id ?? inspectorDoc?.id ?? null;
     const refreshedItems = await loadDocuments({ page: docPage });
+
+    let latestDoc: DocumentResponse | undefined = targetDocId
+      ? refreshedItems?.find((d) => d.id === targetDocId)
+      : undefined;
+
+    if (targetDocId && !latestDoc && typeof client.getDocument === "function") {
+      try {
+        latestDoc = await client.getDocument(targetDocId);
+      } catch (err) {
+        if (isUnauthorizedError(err) && onUnauthorized) {
+          onUnauthorized(err.persianMessage);
+          return undefined;
+        }
+        throw err;
+      }
+    }
+
+    if (latestDoc && versioningDoc && latestDoc.id === versioningDoc.id) {
+      const syncedVersionDoc = latestDoc;
+      setVersioningDoc((prev) =>
+        prev && prev.id === syncedVersionDoc.id ? syncedVersionDoc : prev,
+      );
+    }
+
     if (inspectorDoc) {
-      const targetId = inspectorDoc.id;
-      const matched = refreshedItems?.find((d) => d.id === targetId);
-      if (matched) {
-        setInspectorDoc(matched);
-      } else {
+      const inspectorId = inspectorDoc.id;
+      const inspectorMatched =
+        (latestDoc && latestDoc.id === inspectorId ? latestDoc : undefined) ??
+        refreshedItems?.find((d) => d.id === inspectorId);
+
+      if (inspectorMatched) {
+        setInspectorDoc(inspectorMatched);
+      } else if (typeof client.getDocument === "function") {
         try {
-          const latestDoc = await client.getDocument(targetId);
-          setInspectorDoc((prev) => (prev && prev.id === targetId ? latestDoc : prev));
+          const fetchedInspectorDoc = await client.getDocument(inspectorId);
+          setInspectorDoc((prev) =>
+            prev && prev.id === inspectorId ? fetchedInspectorDoc : prev,
+          );
         } catch (err) {
-          if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
+          if (isUnauthorizedError(err) && onUnauthorized) {
             onUnauthorized(err.persianMessage);
-            return;
+            return undefined;
           }
         }
       }
-      await fetchInspectorVersions(targetId);
+      await fetchInspectorVersions(inspectorId);
     }
+
+    return latestDoc?.current_version_number;
   };
 
   const hasActiveFilters =
@@ -688,6 +747,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
           }
           onClose={() => setShowUploadModal(false)}
           onSubmit={handleUploadSubmit}
+          onUnauthorized={onUnauthorized}
         />
       )}
 
@@ -696,6 +756,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
           document={editingDoc}
           onClose={() => setEditingDoc(null)}
           onSubmit={handleMetadataEditSubmit}
+          onUnauthorized={onUnauthorized}
         />
       )}
 
@@ -705,6 +766,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
           onClose={() => setVersioningDoc(null)}
           onSubmit={handleNewVersionSubmit}
           onRefreshRequested={handleNewVersionConflictRefresh}
+          onUnauthorized={onUnauthorized}
         />
       )}
 
@@ -726,7 +788,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
             setInspectorActionError(null);
             setInspectorActionSuccess(null);
           }}
-          hasStackedModal={Boolean(editingDoc || versioningDoc)}
+          hasStackedModal={Boolean(showUploadModal || editingDoc || versioningDoc)}
           onClose={handleCloseInspector}
           onDownloadCurrent={(docId) => handleInspectorDownload(docId)}
           onDownloadVersion={(docId, verId) => handleInspectorDownload(docId, verId)}

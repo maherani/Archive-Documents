@@ -495,3 +495,20 @@ export const SpinnerIcon: React.FC<WorkspaceIconProps> = ({ className = "h-3.5 w
     <path d="M21 12a9 9 0 0 0-9-9" />
   </svg>
 );
+
+export const UploadCloudIcon: React.FC<WorkspaceIconProps> = ({ className = "h-5 w-5" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.8}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    <path d="M7.5 18.5h9.25a3.75 3.75 0 0 0 .55-7.46A5.5 5.5 0 0 0 6.5 9.5a4 4 0 0 0 1 9Z" />
+    <path d="M12 16v-6" />
+    <path d="m9.5 12.25 2.5-2.5 2.5 2.5" />
+  </svg>
+);
