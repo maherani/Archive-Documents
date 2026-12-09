@@ -282,7 +282,7 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
           subtitle="مدیریت کاربران، گروه‌ها، درخواست‌های پوشه و ممیزی سامانه"
           roleScopeLabel="حاکمیت ارشد"
         >
-          <SuperAdminPage client={client} />
+          <SuperAdminPage client={client} onUnauthorized={handleUnauthorized} />
         </LegacyAdminShellWrapper>
       ) : activeView === "group_admin" && isGroupAdmin ? (
         <LegacyAdminShellWrapper
@@ -290,7 +290,7 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
           subtitle="پایش اعضا، اسناد مجاز و گزارش فعالیت‌های گروه"
           roleScopeLabel="مدیریت گروه"
         >
-          <GroupAdminPage client={client} me={me} />
+          <GroupAdminPage client={client} me={me} onUnauthorized={handleUnauthorized} />
         </LegacyAdminShellWrapper>
       ) : (
         <VaultPanelPage

@@ -8,11 +8,11 @@ export interface LegacyAdminShellWrapperProps {
 }
 
 /**
- * Lightweight dark-surface framing container for deferred Slice 5 RBAC administration views
- * (`GroupAdminPage` and `SuperAdminPage`) inside the Slice 2 `#090B0F` authenticated App Shell.
+ * Dark-surface framing container for Slice 5 RBAC administration views
+ * (`GroupAdminPage` and `SuperAdminPage`) inside the `#090B0F` authenticated App Shell.
  *
- * Keeps internal v0.1.0 forms, tables, and test selectors 100% unmodified and legible on a clean
- * inner light surface while softening visual transition until full dark redesign in Slice 5 (`FR-011`).
+ * Preserves `data-testid="legacy-admin-shell-wrapper"` and `bg-[var(--vault-surface-primary)]`
+ * for unmodified Slice 2 shell regression tests while rendering a seamless dark canvas.
  */
 export const LegacyAdminShellWrapper: React.FC<LegacyAdminShellWrapperProps> = ({
   title,
@@ -41,7 +41,7 @@ export const LegacyAdminShellWrapper: React.FC<LegacyAdminShellWrapperProps> = (
         </span>
       </div>
 
-      <div className="overflow-x-auto rounded-xl bg-slate-50 p-4 text-slate-900">
+      <div className="min-w-0 text-[var(--vault-workspace-text-primary)]">
         {children}
       </div>
     </section>

@@ -44,6 +44,13 @@ class VersionConflictErrorResponse(ErrorResponse):
     current_version: int
 
 
+class GroupAdminConflictErrorResponse(ErrorResponse):
+    """Structured HTTP 409 GROUP_ADMIN_ALREADY_ASSIGNED payload enforcing rule R4."""
+
+    existing_group_id: str
+    existing_group_name: str
+
+
 class AppHttpError(Exception):
     """Controlled domain/application HTTP error carrying a safe non-sensitive envelope."""
 
@@ -67,6 +74,22 @@ class VersionConflictError(AppHttpError):
         )
         self.expected_version = expected_version
         self.current_version = current_version
+
+
+class GroupAdminAlreadyAssignedError(AppHttpError):
+    """Exclusive single-group admin conflict (R4: user already administers another group)."""
+
+    def __init__(self, *, existing_group_id: str, existing_group_name: str) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="GROUP_ADMIN_ALREADY_ASSIGNED",
+            message=(
+                f"User is already assigned as Group Admin of group '{existing_group_name}' "
+                f"({existing_group_id}); each user may administer at most one group."
+            ),
+        )
+        self.existing_group_id = existing_group_id
+        self.existing_group_name = existing_group_name
 
 
 class UnsupportedMediaTypeHttpError(AppHttpError):
@@ -151,6 +174,19 @@ def register_exception_handlers(app: FastAPI) -> None:
             request_id=_request_id_for(request),
             expected_version=exc.expected_version,
             current_version=exc.current_version,
+        )
+        return JSONResponse(status_code=exc.status_code, content=payload.model_dump())
+
+    @app.exception_handler(GroupAdminAlreadyAssignedError)
+    async def _handle_group_admin_conflict(
+        request: Request, exc: GroupAdminAlreadyAssignedError
+    ) -> JSONResponse:
+        payload = GroupAdminConflictErrorResponse(
+            code=exc.code,
+            message=exc.message,
+            request_id=_request_id_for(request),
+            existing_group_id=exc.existing_group_id,
+            existing_group_name=exc.existing_group_name,
         )
         return JSONResponse(status_code=exc.status_code, content=payload.model_dump())
 

@@ -35,6 +35,14 @@ export interface UserResponse {
   is_super_admin: boolean;
   is_active: boolean;
   created_at: string;
+  groups?: MeGroupSummary[];
+}
+
+export interface UserUpdateInput {
+  display_name?: string;
+  email?: string | null;
+  is_active?: boolean;
+  is_super_admin?: boolean;
 }
 
 export interface MeGroupSummary {
@@ -179,12 +187,27 @@ export interface DocumentMetadataUpdateInput {
   description?: string | null;
 }
 
+export interface AuditLogSearchParams {
+  actor_user_id?: string;
+  action_type?: string;
+  target_type?: string;
+  access_path?: "UI_API" | "PROGRAMMATIC_API" | "BACKGROUND_WORKER" | "";
+  outcome?: "SUCCESS" | "DENIED" | "FAILED" | "";
+  date_from?: string;
+  date_to?: string;
+  date_calendar?: CalendarKind;
+  page?: number;
+  page_size?: number;
+}
+
 interface RawErrorPayload {
   code?: string;
   message?: string;
   request_id?: string;
   expected_version?: number;
   current_version?: number;
+  existing_group_id?: string;
+  existing_group_name?: string;
 }
 
 export class ApiClientError extends Error {
@@ -193,6 +216,8 @@ export class ApiClientError extends Error {
   readonly requestId: string | undefined;
   readonly expectedVersion: number | undefined;
   readonly currentVersion: number | undefined;
+  readonly existingGroupId: string | undefined;
+  readonly existingGroupName: string | undefined;
 
   constructor(params: {
     status: number;
@@ -201,6 +226,8 @@ export class ApiClientError extends Error {
     requestId?: string;
     expectedVersion?: number;
     currentVersion?: number;
+    existingGroupId?: string;
+    existingGroupName?: string;
   }) {
     super(params.message);
     this.name = "ApiClientError";
@@ -209,6 +236,8 @@ export class ApiClientError extends Error {
     this.requestId = params.requestId;
     this.expectedVersion = params.expectedVersion;
     this.currentVersion = params.currentVersion;
+    this.existingGroupId = params.existingGroupId;
+    this.existingGroupName = params.existingGroupName;
   }
 
   get persianMessage(): string {
@@ -227,6 +256,15 @@ export class ApiClientError extends Error {
         `${this.expectedVersion ?? "?"} با نسخه فعلی ${this.currentVersion ?? "?"} مطابقت ندارد. ` +
         `لطفاً اطلاعات سند را تازه‌سازی کنید.`
       );
+    }
+    if (this.status === 409 && this.code === "GROUP_ADMIN_ALREADY_ASSIGNED") {
+      if (this.existingGroupName) {
+        return `این کاربر هم‌اکنون مدیر گروه «${this.existingGroupName}» است؛ هر کاربر حداکثر می‌تواند مدیر یک گروه باشد.`;
+      }
+      return "این کاربر هم‌اکنون مدیر یک گروه دیگر است؛ هر کاربر حداکثر می‌تواند مدیر یک گروه باشد.";
+    }
+    if (this.status === 409 && this.code === "GROUP_ADMIN_REMOVAL_BLOCKED") {
+      return "امکان حذف مدیر فعلی گروه وجود ندارد. ابتدا مدیریت گروه را لغو یا به عضو دیگری واگذار کنید، سپس کاربر را از گروه حذف نمایید.";
     }
     if (this.status === 409) {
       return `تعارض داده: ${this.message}`;
@@ -295,6 +333,8 @@ export class ArchiveApiClient {
         requestId: payload.request_id,
         expectedVersion: payload.expected_version,
         currentVersion: payload.current_version,
+        existingGroupId: payload.existing_group_id,
+        existingGroupName: payload.existing_group_name,
       });
     }
 
@@ -555,10 +595,15 @@ export class ArchiveApiClient {
   }
 
   // Super Admin Users & Groups
-  listUsers(params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<UserResponse>> {
+  listUsers(params?: {
+    page?: number;
+    page_size?: number;
+    search?: string;
+  }): Promise<PaginatedResponse<UserResponse>> {
     const qs = new URLSearchParams();
     if (params?.page) qs.set("page", String(params.page));
     if (params?.page_size) qs.set("page_size", String(params.page_size));
+    if (params?.search?.trim()) qs.set("search", params.search.trim());
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.requestJson<PaginatedResponse<UserResponse>>(`/admin/users${suffix}`);
   }
@@ -572,6 +617,13 @@ export class ArchiveApiClient {
   }): Promise<UserResponse> {
     return this.requestJson<UserResponse>("/admin/users", {
       method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateUser(userId: string, payload: UserUpdateInput): Promise<UserResponse> {
+    return this.requestJson<UserResponse>(`/admin/users/${userId}`, {
+      method: "PATCH",
       body: JSON.stringify(payload),
     });
   }
@@ -597,10 +649,17 @@ export class ArchiveApiClient {
     });
   }
 
+  updateGroup(groupId: string, payload: { name: string }): Promise<GroupResponse> {
+    return this.requestJson<GroupResponse>(`/admin/groups/${groupId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
   assignGroupAdmin(groupId: string, userId: string | null): Promise<GroupResponse> {
     return this.requestJson<GroupResponse>(`/admin/groups/${groupId}/admin`, {
       method: "PUT",
-      body: JSON.stringify({ group_admin_user_id: userId }),
+      body: JSON.stringify({ user_id: userId }),
     });
   }
 
@@ -617,9 +676,16 @@ export class ArchiveApiClient {
     });
   }
 
-  listAdminGroupMembers(groupId: string): Promise<PaginatedResponse<GroupMemberResponse>> {
+  listAdminGroupMembers(
+    groupId: string,
+    params?: { page?: number; page_size?: number },
+  ): Promise<PaginatedResponse<GroupMemberResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.requestJson<PaginatedResponse<GroupMemberResponse>>(
-      `/admin/groups/${groupId}/members`,
+      `/admin/groups/${groupId}/members${suffix}`,
     );
   }
 
@@ -656,15 +722,18 @@ export class ArchiveApiClient {
     );
   }
 
-  listAdminAuditLogs(params?: {
-    action_type?: string;
-    outcome?: string;
-    page?: number;
-    page_size?: number;
-  }): Promise<PaginatedResponse<AuditLogResponse>> {
+  listAdminAuditLogs(
+    params?: AuditLogSearchParams,
+  ): Promise<PaginatedResponse<AuditLogResponse>> {
     const qs = new URLSearchParams();
-    if (params?.action_type) qs.set("action_type", params.action_type);
+    if (params?.actor_user_id?.trim()) qs.set("actor_user_id", params.actor_user_id.trim());
+    if (params?.action_type?.trim()) qs.set("action_type", params.action_type.trim());
+    if (params?.target_type?.trim()) qs.set("target_type", params.target_type.trim());
+    if (params?.access_path) qs.set("access_path", params.access_path);
     if (params?.outcome) qs.set("outcome", params.outcome);
+    if (params?.date_from?.trim()) qs.set("date_from", params.date_from.trim());
+    if (params?.date_to?.trim()) qs.set("date_to", params.date_to.trim());
+    if (params?.date_calendar) qs.set("date_calendar", params.date_calendar);
     if (params?.page) qs.set("page", String(params.page));
     if (params?.page_size) qs.set("page_size", String(params.page_size));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";

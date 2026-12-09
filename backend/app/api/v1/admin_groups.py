@@ -21,6 +21,7 @@ from app.api.v1.schemas_identity_groups import (
     GroupMemberResponse,
     GroupResponse,
     GroupUpdateRequest,
+    PaginatedGroupMembers,
     PaginatedGroups,
     PaginationMeta,
 )
@@ -118,6 +119,44 @@ async def assign_group_admin(
         user_id=payload.user_id,
     )
     return GroupResponse.model_validate(updated)
+
+
+@router.get(
+    "/{group_id}/members",
+    response_model=PaginatedGroupMembers,
+    include_in_schema=False,
+)
+async def list_group_members(
+    group_id: UUID,
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    authz_service: Annotated[AuthorizationService, Depends(get_authorization_service)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> PaginatedGroupMembers:
+    """List members of a group (Super Admin only; hidden from locked v0.1.0 OpenAPI schema)."""
+    service = UserGroupService(audit_service=audit_service, authz_service=authz_service)
+    rows, total_items = await service.list_group_members_for_super_admin(
+        session,
+        actor,
+        group_id=group_id,
+        page=page,
+        page_size=page_size,
+    )
+    return PaginatedGroupMembers(
+        items=[
+            GroupMemberResponse(
+                user_id=row.user_id,
+                username=row.username,
+                display_name=row.display_name,
+                is_group_admin=row.is_group_admin,
+                assigned_at=row.assigned_at,
+            )
+            for row in rows
+        ],
+        pagination=PaginationMeta.build(page=page, page_size=page_size, total_items=total_items),
+    )
 
 
 @router.post(

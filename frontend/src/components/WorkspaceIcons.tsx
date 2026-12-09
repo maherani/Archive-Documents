@@ -512,3 +512,73 @@ export const UploadCloudIcon: React.FC<WorkspaceIconProps> = ({ className = "h-5
     <path d="m9.5 12.25 2.5-2.5 2.5 2.5" />
   </svg>
 );
+
+export const UserPlusIcon: React.FC<WorkspaceIconProps> = ({ className = "h-4 w-4" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.8}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    <circle cx="9.5" cy="8" r="3.25" />
+    <path d="M3.5 19a6 6 0 0 1 12 0" />
+    <path d="M18.5 8.5v5" />
+    <path d="M16 11h5" />
+  </svg>
+);
+
+export const UserRemoveIcon: React.FC<WorkspaceIconProps> = ({ className = "h-4 w-4" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.8}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    <circle cx="9.5" cy="8" r="3.25" />
+    <path d="M3.5 19a6 6 0 0 1 12 0" />
+    <path d="M16 11h5" />
+  </svg>
+);
+
+export const ShieldLockIcon: React.FC<WorkspaceIconProps> = ({ className = "h-4 w-4" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.8}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    <path d="M12 3.25 19 6.2v5.4c0 4.45-2.95 7.95-7 9.15-4.05-1.2-7-4.7-7-9.15V6.2l7-2.95Z" />
+    <rect x="9.25" y="11" width="5.5" height="4.25" rx="1" />
+    <path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11" />
+  </svg>
+);
+
+export const AuditLogIcon: React.FC<WorkspaceIconProps> = ({ className = "h-4 w-4" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.8}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    <path d="M6.5 3.75h8.25L19 8v12.25a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20.25V5.25a1.5 1.5 0 0 1 1.5-1.5Z" />
+    <path d="M14.5 3.75V8H19" />
+    <path d="M8.5 12h7" />
+    <path d="M8.5 15.5h5" />
+  </svg>
+);

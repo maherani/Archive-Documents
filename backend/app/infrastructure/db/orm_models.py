@@ -89,6 +89,14 @@ class UserORM(Base):
 # ---------------------------------------------------------------------------
 class GroupORM(Base):
     __tablename__ = "groups"
+    __table_args__ = (
+        Index(
+            "uq_groups_group_admin_user_id",
+            "group_admin_user_id",
+            unique=True,
+            postgresql_where=text("group_admin_user_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
