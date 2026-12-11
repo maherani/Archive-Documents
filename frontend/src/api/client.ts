@@ -153,6 +153,7 @@ export interface AuditLogResponse {
 }
 
 export interface DocumentSearchParams {
+  q?: string;
   folder_id?: string;
   include_subfolders?: boolean;
   tags?: string[];
@@ -462,6 +463,9 @@ export class ArchiveApiClient {
   // Documents & Search
   searchDocuments(params: DocumentSearchParams = {}): Promise<PaginatedResponse<DocumentResponse>> {
     const qs = new URLSearchParams();
+    if (params.q?.trim()) {
+      qs.set("q", params.q.trim());
+    }
     if (params.folder_id) qs.set("folder_id", params.folder_id);
     if (params.include_subfolders !== undefined) {
       qs.set("include_subfolders", String(params.include_subfolders));

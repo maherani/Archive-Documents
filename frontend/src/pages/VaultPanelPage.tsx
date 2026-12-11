@@ -22,7 +22,6 @@ import {
   NewVersionModal,
   UploadDocumentModal,
 } from "../components/DocumentModals";
-import type { QuickSearchField } from "../components/TopHeaderBar";
 import { VaultDocumentsTable } from "../components/VaultDocumentsTable";
 import { VaultFilterBar } from "../components/VaultFilterBar";
 import { VaultToolbar } from "../components/VaultToolbar";
@@ -40,7 +39,6 @@ import {
 
 export interface VaultQuickSearchSignal {
   query: string;
-  field: QuickSearchField;
   seq: number;
 }
 
@@ -65,6 +63,7 @@ interface VaultPanelPageProps {
 interface LoadDocumentsOverrides {
   page?: number;
   folderId?: string;
+  unifiedQuery?: string;
   tags?: string[];
   docNumber?: string;
   docSource?: string;
@@ -99,6 +98,9 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   const [foldersError, setFoldersError] = useState<string | null>(null);
 
   // Document search & filter state
+  const [unifiedQuery, setUnifiedQuery] = useState<string>(
+    () => quickSearchSignal?.query.trim() ?? "",
+  );
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
   const [docNumberFilter, setDocNumberFilter] = useState("");
@@ -135,8 +137,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   const docsRequestSeqRef = useRef<number>(0);
   const foldersRequestSeqRef = useRef<number>(0);
   const inspectorRequestSeqRef = useRef<number>(0);
-  const lastHandledQuickSearchSeqRef = useRef<number>(0);
-  const lastQuickSearchFieldRef = useRef<QuickSearchField | null>(null);
+  const lastHandledQuickSearchSeqRef = useRef<number>(quickSearchSignal?.seq ?? 0);
 
   const activeFolder = breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1] : null;
 
@@ -193,6 +194,11 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
         overrides && "folderId" in overrides ? overrides.folderId : activeFolder?.id;
       const useEmptyFilters = overrides?.reset === true;
 
+      const targetUnifiedQuery = useEmptyFilters
+        ? ""
+        : overrides && "unifiedQuery" in overrides
+          ? (overrides.unifiedQuery ?? "")
+          : unifiedQuery;
       const targetTags = useEmptyFilters ? [] : (overrides?.tags ?? selectedTags);
       const targetDocNumber = useEmptyFilters
         ? ""
@@ -225,6 +231,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
 
       try {
         const res = await client.searchDocuments({
+          q: useEmptyFilters ? undefined : (targetUnifiedQuery.trim() || undefined),
           folder_id: targetFolderId,
           include_subfolders: targetIncludeSubfolders,
           tags: useEmptyFilters ? undefined : normalizeTagList(targetTags),
@@ -272,6 +279,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
       onVaultTotalCountChange,
       docPage,
       activeFolder?.id,
+      unifiedQuery,
       selectedTags,
       dateFrom,
       dateTo,
@@ -290,7 +298,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFolder?.id]);
 
-  // Execute TopHeaderBar Ctrl+K quick-search submissions cleanly without double-firing.
+  // Execute TopHeaderBar unified search submissions cleanly without mutating advanced filters.
   const loadDocumentsRef = useRef(loadDocuments);
   loadDocumentsRef.current = loadDocuments;
 
@@ -300,45 +308,10 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     }
     lastHandledQuickSearchSeqRef.current = quickSearchSignal.seq;
 
-    const query = quickSearchSignal.query.trim();
-    const field = quickSearchSignal.field;
-    const overrides: LoadDocumentsOverrides = { page: 1 };
-
-    // Clear the previous quick-search text field when switching target fields in the top bar.
-    if (lastQuickSearchFieldRef.current && lastQuickSearchFieldRef.current !== field) {
-      if (lastQuickSearchFieldRef.current === "document_number") {
-        setDocNumberFilter("");
-        overrides.docNumber = "";
-      } else if (lastQuickSearchFieldRef.current === "document_source") {
-        setDocSourceFilter("");
-        overrides.docSource = "";
-      } else if (lastQuickSearchFieldRef.current === "description") {
-        setDescriptionFilter("");
-        overrides.description = "";
-      }
-    }
-    lastQuickSearchFieldRef.current = field;
-
-    if (field === "document_number") {
-      setDocNumberFilter(query);
-      overrides.docNumber = query;
-    } else if (field === "document_source") {
-      setDocSourceFilter(query);
-      overrides.docSource = query;
-    } else if (field === "description") {
-      setDescriptionFilter(query);
-      overrides.description = query;
-    } else if (field === "tags" && query) {
-      const norm = normalizeFa(query);
-      const nextTags = selectedTags.some((t) => normalizeFa(t) === norm)
-        ? selectedTags
-        : [...selectedTags, query];
-      setSelectedTags(nextTags);
-      overrides.tags = nextTags;
-    }
-
-    void loadDocumentsRef.current(overrides);
-  }, [quickSearchSignal, selectedTags]);
+    const nextQuery = quickSearchSignal.query.trim();
+    setUnifiedQuery(nextQuery);
+    void loadDocumentsRef.current({ page: 1, unifiedQuery: nextQuery });
+  }, [quickSearchSignal]);
 
   const handleAddTag = (rawTag: string) => {
     const norm = normalizeFa(rawTag);
@@ -374,6 +347,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   };
 
   const handleClearFilters = () => {
+    setUnifiedQuery("");
     setSelectedTags([]);
     setTagInput("");
     setDocNumberFilter("");
@@ -383,11 +357,16 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     setDateFrom("");
     setDateTo("");
     setIncludeSubfolders(true);
-    lastQuickSearchFieldRef.current = null;
     if (onQuickSearchReset) {
       onQuickSearchReset();
     }
-    void loadDocuments({ page: 1, tags: [], includeSubfolders: true, reset: true });
+    void loadDocuments({
+      page: 1,
+      tags: [],
+      unifiedQuery: "",
+      includeSubfolders: true,
+      reset: true,
+    });
   };
 
   const handleEnterFolder = (folder: FolderResponse) => {
@@ -639,6 +618,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   };
 
   const hasActiveFilters =
+    unifiedQuery.trim().length > 0 ||
     selectedTags.length > 0 ||
     docNumberFilter.trim().length > 0 ||
     docSourceFilter.trim().length > 0 ||

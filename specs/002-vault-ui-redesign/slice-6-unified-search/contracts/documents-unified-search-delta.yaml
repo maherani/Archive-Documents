@@ -1,0 +1,79 @@
+# Slice-Local Additive OpenAPI 3.1 Contract Delta — Slice 6: Unified Top-Bar Search
+#
+# Governance Notice (FR-009):
+#   - `specs/001-core-archival-vault/contracts/openapi.yaml` is strictly FROZEN and MUST NOT
+#     be edited in Slice 6.
+#   - This slice-local artifact formally documents the single additive, optional query
+#     parameter (`q`) added to the existing `GET /api/v1/documents` operation.
+#   - Path/operation cardinality remains strictly locked at 30 paths / 37 operations.
+#   - All 12 existing query parameters (`folder_id`, `include_subfolders`, `tags`,
+#     `document_number`, `document_source`, `classification_level`, `description`,
+#     `document_date_from`, `document_date_to`, `date_calendar`, `page`, `page_size`)
+#     retain their exact names, defaults, and semantics.
+
+openapi: 3.1.0
+info:
+  title: Archive-Documents Core API — Slice 6 Unified Search Contract Delta
+  version: 0.1.0-slice6-delta
+  description: >
+    Additive optional query parameter `q` on `GET /api/v1/documents` supporting
+    unified cross-field search across all 6 canonical document metadata groups and
+    locked System Tags (`document_number`, `document_source`, `description`,
+    `classification_level`, `document_date`, and `system_tags`) with `+` as the sole
+    logical AND operator.
+
+paths:
+  /documents:
+    get:
+      tags: [Documents]
+      summary: >
+        List and search authorized documents with additive optional unified search (`q`),
+        composed via logical AND with all 12 existing folder, System Tag, and metadata filters.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: >
+            Optional unified free-text search expression across the 6 canonical metadata and
+            locked System Tag groups (`document_number`, `document_source`, `description`,
+            `classification_level` [Persian labels & canonical codes], `document_date`
+            [Solar Hijri `YYYY/MM/DD` with Persian/Arabic-Indic/Latin digits & Gregorian
+            `YYYY-MM-DD`], and `system_tags`).
+            Grammar rules:
+            - `+` is the ONLY operator (logical AND across all non-empty parts; parts may match
+              different metadata items of the same document).
+            - Outer whitespace and any amount of whitespace around `+` are ignored; empty parts
+              produced by leading/trailing/consecutive `+` are discarded.
+            - Whitespace inside a part is NEVER an operator; consecutive internal whitespace runs
+              collapse to a single ASCII space while preserving Persian ZWNJ (`U+200C`).
+            - `%`, `_`, and `\` are matched literally (never as SQL wildcards).
+            - Empty, whitespace-only, or `+`-only inputs apply no text filter.
+            - Protective limits: maximum 500 raw characters and maximum 10 non-empty terms
+              (violations return HTTP `422 VALIDATION_ERROR`).
+            - HTTP URL Encoding Note: Callers MUST percent-encode literal `+` as `%2B`
+              (handled automatically by `URLSearchParams` and `httpx` `params`).
+          schema:
+            type: string
+            maxLength: 500
+            examples:
+              - "بانک + مسکن"
+              - "بانک مسکن + گزارش"
+              - "۱۴۰۳/۰۶ + محرمانه"
+              - "2025-03-20"
+      responses:
+        "200":
+          description: >
+            Deterministically ordered (`created_at DESC, id ASC`), strictly authorized
+            paginated document results matching `q` AND all supplied legacy filters, with
+            zero unauthorized items or `total_items` leakage.
+        "401":
+          description: Missing, invalid, or expired Bearer token (`UNAUTHORIZED`).
+        "422":
+          description: >
+            Validation failure (`VALIDATION_ERROR`), including `q` exceeding 500 characters,
+            `q` yielding more than 10 non-empty `+`-separated terms, or invalid legacy date
+            range parameters.
+        "503":
+          description: >
+            Fail-closed mandatory audit persistence failure (`AUDIT_UNAVAILABLE`); zero
+            document rows returned.

@@ -7,20 +7,16 @@ import {
   type MeResponse,
 } from "./api/client";
 import { clearStoredToken, readStoredToken, writeStoredToken } from "./auth/tokenStorage";
-import {
-  AppShell,
-  type ActiveView,
-  type QuickSearchField,
-} from "./components/AppShell";
+import { AppShell, type ActiveView } from "./components/AppShell";
 import { LegacyAdminShellWrapper } from "./components/LegacyAdminShellWrapper";
 import { GroupAdminPage } from "./pages/GroupAdminPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SuperAdminPage } from "./pages/SuperAdminPage";
 import { VaultPanelPage } from "./pages/VaultPanelPage";
+import { validateAndParseUnifiedSearch } from "./utils/unifiedSearch";
 
 interface QuickSearchSignal {
   query: string;
-  field: QuickSearchField;
   seq: number;
 }
 
@@ -57,10 +53,10 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
   const [sidebarFolders, setSidebarFolders] = useState<FolderResponse[]>([]);
   const [vaultTotalCount, setVaultTotalCount] = useState<number | null>(null);
   const [quickSearchQuery, setQuickSearchQuery] = useState<string>("");
-  const [quickSearchField, setQuickSearchField] =
-    useState<QuickSearchField>("document_number");
+  const [quickSearchError, setQuickSearchError] = useState<string | null>(null);
   const [quickSearchSignal, setQuickSearchSignal] =
     useState<QuickSearchSignal | null>(null);
+  const quickSearchSeqRef = useRef<number>(0);
   const verifyingRef = useRef<boolean>(false);
 
   tokenRef.current = token;
@@ -179,8 +175,9 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
     setSidebarFolders([]);
     setVaultTotalCount(null);
     setQuickSearchQuery("");
-    setQuickSearchField("document_number");
+    setQuickSearchError(null);
     setQuickSearchSignal(null);
+    quickSearchSeqRef.current = 0;
   }, []);
 
   const handleSignOut = useCallback(() => {
@@ -218,20 +215,46 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
     setBreadcrumbs(folder ? [folder] : []);
   }, []);
 
-  const handleQuickSearchSubmit = useCallback(
-    (query: string, field: QuickSearchField) => {
-      setActiveView("vault");
-      setQuickSearchSignal((prev) => ({
-        query,
-        field,
-        seq: (prev?.seq ?? 0) + 1,
-      }));
-    },
-    [],
-  );
+  const handleQuickSearchQueryChange = useCallback((value: string) => {
+    setQuickSearchQuery(value);
+    setQuickSearchError(null);
+  }, []);
+
+  const handleQuickSearchSubmit = useCallback((rawQuery: string) => {
+    const validation = validateAndParseUnifiedSearch(rawQuery);
+    if (!validation.ok) {
+      setQuickSearchError(validation.error);
+      return;
+    }
+    setQuickSearchError(null);
+    setActiveView("vault");
+    const nextSeq = ++quickSearchSeqRef.current;
+    setQuickSearchSignal({
+      query: validation.effectiveQuery,
+      seq: nextSeq,
+    });
+  }, []);
+
+  const handleQuickSearchClear = useCallback(() => {
+    setQuickSearchQuery("");
+    setQuickSearchError(null);
+    if (activeView !== "vault") {
+      setQuickSearchSignal(null);
+      return;
+    }
+    if (quickSearchSignal && quickSearchSignal.query !== "") {
+      const nextSeq = ++quickSearchSeqRef.current;
+      setQuickSearchSignal({
+        query: "",
+        seq: nextSeq,
+      });
+    }
+  }, [activeView, quickSearchSignal]);
 
   const handleQuickSearchReset = useCallback(() => {
     setQuickSearchQuery("");
+    setQuickSearchError(null);
+    setQuickSearchSignal(null);
   }, []);
 
   // FR-009: Isolate the authenticated application chrome completely while unauthenticated
@@ -271,10 +294,10 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
       onSelectSidebarFolder={handleSelectSidebarFolder}
       vaultTotalCount={vaultTotalCount}
       quickSearchQuery={quickSearchQuery}
-      quickSearchField={quickSearchField}
-      onQuickSearchQueryChange={setQuickSearchQuery}
-      onQuickSearchFieldChange={setQuickSearchField}
+      quickSearchError={quickSearchError}
+      onQuickSearchQueryChange={handleQuickSearchQueryChange}
       onQuickSearchSubmit={handleQuickSearchSubmit}
+      onQuickSearchClear={handleQuickSearchClear}
     >
       {activeView === "super_admin" && isSuperAdmin ? (
         <LegacyAdminShellWrapper

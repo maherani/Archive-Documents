@@ -438,12 +438,14 @@ describe("Slice 2 — US2: Toolbar Segmented Pills, Ctrl+K Unified Search, Folde
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(quickInput).toHaveFocus();
 
-    // Default field is document_number
+    // Unified free-text search dispatches `q` without mutating legacy filter fields
+    expect(screen.queryByLabelText("فیلد جست‌وجوی سریع")).not.toBeInTheDocument();
     await user.type(quickInput, "DOC-99{Enter}");
     await waitFor(() => {
       expect(client.searchDocuments).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          document_number: "DOC-99",
+          q: "DOC-99",
+          document_number: "",
           page: 1,
         }),
       );
@@ -454,43 +456,46 @@ describe("Slice 2 — US2: Toolbar Segmented Pills, Ctrl+K Unified Search, Folde
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(quickInput).toHaveFocus();
 
-    // Switch quick field to document_source and submit
-    const fieldSwitcher = screen.getByLabelText("فیلد جست‌وجوی سریع");
-    await user.selectOptions(fieldSwitcher, "document_source");
+    // Free-text query dispatches unified `q` without any field selector
+    expect(screen.queryByLabelText("فیلد جست‌وجوی سریع")).not.toBeInTheDocument();
     await user.clear(quickInput);
     await user.type(quickInput, "اداره کل مالی{Enter}");
     await waitFor(() => {
       expect(client.searchDocuments).toHaveBeenLastCalledWith(
         expect.objectContaining({
+          q: "اداره کل مالی",
           document_number: "",
-          document_source: "اداره کل مالی",
-          page: 1,
-        }),
-      );
-    });
-
-    // Switch quick field to description and submit
-    await user.selectOptions(fieldSwitcher, "description");
-    await user.clear(quickInput);
-    await user.type(quickInput, "توضیح ویژه{Enter}");
-    await waitFor(() => {
-      expect(client.searchDocuments).toHaveBeenLastCalledWith(
-        expect.objectContaining({
           document_source: "",
-          description: "توضیح ویژه",
+          description: "",
+          tags: [],
           page: 1,
         }),
       );
     });
 
-    // Switch quick field to tags and submit
-    await user.selectOptions(fieldSwitcher, "tags");
+    // `+`-combined expression dispatches unified `q` intact without mutating legacy filters
     await user.clear(quickInput);
-    await user.type(quickInput, "مالي{Enter}");
+    await user.type(quickInput, "  بانک   +  مسکن  {Enter}");
     await waitFor(() => {
       expect(client.searchDocuments).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          tags: ["مالی"],
+          q: "بانک   +  مسکن",
+          document_number: "",
+          document_source: "",
+          description: "",
+          tags: [],
+          page: 1,
+        }),
+      );
+    });
+
+    // Empty / `+`-only input clears unified `q` condition cleanly without error
+    await user.clear(quickInput);
+    await user.type(quickInput, "+ +{Enter}");
+    await waitFor(() => {
+      expect(client.searchDocuments).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          q: undefined,
           page: 1,
         }),
       );

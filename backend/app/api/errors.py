@@ -27,6 +27,7 @@ from app.domain.ports.storage import (
     PayloadEmptyError,
     PayloadTooLargeError,
 )
+from app.domain.unified_search import UnifiedSearchQueryError
 
 
 class ErrorResponse(BaseModel):
@@ -212,6 +213,17 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(JalaliDateError)
     async def _handle_jalali_error(request: Request, exc: JalaliDateError) -> JSONResponse:
+        return _error_json(
+            request,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="VALIDATION_ERROR",
+            message=str(exc),
+        )
+
+    @app.exception_handler(UnifiedSearchQueryError)
+    async def _handle_unified_search_error(
+        request: Request, exc: UnifiedSearchQueryError
+    ) -> JSONResponse:
         return _error_json(
             request,
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

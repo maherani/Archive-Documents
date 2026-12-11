@@ -40,6 +40,7 @@ from app.domain.authorization import AuthorizationService
 from app.domain.jalali import CalendarKind, format_jalali_date
 from app.domain.models import ActorContext, ClassificationLevel
 from app.domain.ports.storage import StorageBackend
+from app.domain.unified_search import MAX_UNIFIED_QUERY_LENGTH
 from app.infrastructure.content_inspection import ContentInspector
 
 router = APIRouter(tags=["Documents"])
@@ -162,6 +163,7 @@ async def list_and_search_documents(
     document_date_from: Annotated[str | None, Query()] = None,
     document_date_to: Annotated[str | None, Query()] = None,
     date_calendar: Annotated[CalendarKind, Query()] = "gregorian",
+    q: Annotated[str | None, Query(max_length=MAX_UNIFIED_QUERY_LENGTH)] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> PaginatedDocuments:
@@ -185,6 +187,7 @@ async def list_and_search_documents(
         document_date_from=document_date_from,
         document_date_to=document_date_to,
         date_calendar=date_calendar,
+        q=q,
         page=page,
         page_size=page_size,
     )

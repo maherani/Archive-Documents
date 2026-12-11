@@ -2,34 +2,16 @@ import React, { useEffect, useRef } from "react";
 
 import type { FolderResponse, MeResponse } from "../api/client";
 import { useIsMobileViewport } from "../hooks/useMediaQuery";
+import { UNIFIED_SEARCH_PLACEHOLDER } from "../utils/unifiedSearch";
 import { BrandLogoSlot } from "./BrandLogoSlot";
 import type { ActiveView } from "./SidebarNav";
 import {
   ChevronLeftIcon,
+  CloseIcon,
   LogoutIcon,
   MenuIcon,
   SearchIcon,
 } from "./WorkspaceIcons";
-
-export type QuickSearchField =
-  | "document_number"
-  | "document_source"
-  | "description"
-  | "tags";
-
-export const QUICK_SEARCH_FIELD_LABELS: Record<QuickSearchField, string> = {
-  document_number: "شماره سند",
-  document_source: "مرجع / مبدا",
-  description: "توضیحات",
-  tags: "برچسب سیستمی",
-};
-
-const QUICK_SEARCH_PLACEHOLDERS: Record<QuickSearchField, string> = {
-  document_number: "جست‌وجوی سریع بر اساس شماره سند...",
-  document_source: "جست‌وجوی سریع بر اساس مرجع یا مبدا سند...",
-  description: "جست‌وجوی سریع در توضیحات سند...",
-  tags: "جست‌وجوی سریع بر اساس برچسب سیستمی...",
-};
 
 export interface TopHeaderBarProps {
   me: MeResponse;
@@ -37,10 +19,10 @@ export interface TopHeaderBarProps {
   breadcrumbs: readonly FolderResponse[];
   onNavigateBreadcrumb: (index: number | null) => void;
   quickSearchQuery: string;
-  quickSearchField: QuickSearchField;
+  quickSearchError: string | null;
   onQuickSearchQueryChange: (value: string) => void;
-  onQuickSearchFieldChange: (field: QuickSearchField) => void;
-  onQuickSearchSubmit: (query: string, field: QuickSearchField) => void;
+  onQuickSearchSubmit: (rawQuery: string) => void;
+  onQuickSearchClear: () => void;
   onOpenMobileDrawer: () => void;
   mobileDrawerOpen: boolean;
   onSignOut: () => void;
@@ -51,7 +33,7 @@ export interface TopHeaderBarProps {
  *
  * Organized right-to-left:
  * - Right: Mobile drawer menu button (<1024px) + clickable Persian breadcrumb.
- * - Center: Unified search bar with quick field switcher and `Ctrl+K` / `Cmd+K` focus shortcut.
+ * - Center: Unified dark RTL search bar supporting `+` AND queries and `Ctrl+K` / `Cmd+K` focus shortcut.
  * - Left: Display name, primary group, semantic Persian role badge (non-orange), and Sign-Out.
  */
 export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
@@ -60,10 +42,10 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
   breadcrumbs,
   onNavigateBreadcrumb,
   quickSearchQuery,
-  quickSearchField,
+  quickSearchError,
   onQuickSearchQueryChange,
-  onQuickSearchFieldChange,
   onQuickSearchSubmit,
+  onQuickSearchClear,
   onOpenMobileDrawer,
   mobileDrawerOpen,
   onSignOut,
@@ -109,7 +91,12 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    onQuickSearchSubmit(quickSearchQuery.trim(), quickSearchField);
+    onQuickSearchSubmit(quickSearchQuery);
+  };
+
+  const handleClear = () => {
+    onQuickSearchClear();
+    searchInputRef.current?.focus();
   };
 
   const renderSearchForm = (compact: boolean) => (
@@ -119,43 +106,44 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
       aria-label="جست‌وجوی یکپارچه مخزن"
       className={
         compact
-          ? "flex w-full items-center"
-          : "hidden max-w-[448px] flex-1 items-center md:flex"
+          ? "flex w-full min-w-0 items-center"
+          : "hidden max-w-[480px] min-w-0 flex-1 items-center md:flex"
       }
     >
-      <div className="flex h-[38px] w-full min-w-0 items-center gap-2 rounded-[10px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] pl-[8px] pr-[12px] transition focus-within:border-[#F26513]/70 focus-within:ring-2 focus-within:ring-[#F26513]/25">
+      <div
+        className={`flex h-[38px] w-full min-w-0 items-center gap-2 rounded-[10px] border bg-[var(--vault-surface-elevated)] pl-[8px] pr-[12px] transition ${
+          quickSearchError
+            ? "border-[#EF4444]/60 focus-within:border-[#EF4444] focus-within:ring-2 focus-within:ring-[#EF4444]/25"
+            : "border-[var(--vault-border-divider)] focus-within:border-[#F26513]/70 focus-within:ring-2 focus-within:ring-[#F26513]/25"
+        }`}
+      >
         <SearchIcon className="h-4 w-4 shrink-0 text-[var(--vault-workspace-text-muted)]" />
 
         <input
           ref={searchInputRef}
           type="search"
           aria-label="جست‌وجوی سریع اسناد"
-          placeholder={QUICK_SEARCH_PLACEHOLDERS[quickSearchField]}
+          aria-invalid={quickSearchError ? true : undefined}
+          aria-describedby={
+            quickSearchError ? "topbar-unified-search-error" : undefined
+          }
+          placeholder={UNIFIED_SEARCH_PLACEHOLDER}
           value={quickSearchQuery}
           onChange={(e) => onQuickSearchQueryChange(e.target.value)}
-          className="min-w-0 flex-1 bg-transparent text-[12px] font-normal text-[var(--vault-workspace-text-primary)] placeholder:text-[var(--vault-workspace-text-muted)] focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-[12px] font-normal text-[var(--vault-workspace-text-primary)] placeholder:text-[var(--vault-workspace-text-muted)] focus:outline-none [&::-webkit-search-cancel-button]:hidden"
         />
 
-        <select
-          aria-label="فیلد جست‌وجوی سریع"
-          value={quickSearchField}
-          onChange={(e) =>
-            onQuickSearchFieldChange(e.target.value as QuickSearchField)
-          }
-          className="max-w-[110px] shrink-0 rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-active-pill)] px-[8px] py-[3px] text-[11px] font-medium text-[var(--vault-workspace-text-secondary)] vault-focus-ring"
-        >
-          {(Object.keys(QUICK_SEARCH_FIELD_LABELS) as QuickSearchField[]).map(
-            (fieldKey) => (
-              <option
-                key={fieldKey}
-                value={fieldKey}
-                className="bg-[#151A23] text-[#F1F5F9]"
-              >
-                {QUICK_SEARCH_FIELD_LABELS[fieldKey]}
-              </option>
-            ),
-          )}
-        </select>
+        {quickSearchQuery.length > 0 && (
+          <button
+            type="button"
+            onClick={handleClear}
+            aria-label="پاک کردن جست‌وجو"
+            title="پاک کردن جست‌وجو"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-[var(--vault-workspace-text-muted)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-secondary)] vault-focus-ring"
+          >
+            <CloseIcon className="h-3.5 w-3.5" />
+          </button>
+        )}
 
         {!compact && (
           <kbd
@@ -270,13 +258,25 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
         </div>
       </header>
 
-      {/* Mobile (<768px) Compact Quick-Search Strip (node 26:54, zero duplicate DOM inputs) */}
+      {/* Mobile (<768px) compact unified search strip (single DOM input per viewport) */}
       {isMobileViewport && (
         <div
           data-testid="mobile-quick-search-bar"
           className="border-b border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] px-[14px] py-2"
         >
           {renderSearchForm(true)}
+        </div>
+      )}
+
+      {/* Client-side unified search validation alert rendered below header/mobile strip without overflowing 320px */}
+      {quickSearchError && (
+        <div
+          id="topbar-unified-search-error"
+          role="alert"
+          data-testid="topbar-unified-search-error"
+          className="w-full min-w-0 break-words border-b border-[#EF4444]/30 bg-[var(--vault-semantic-danger-tint)] px-[14px] py-2 text-[12px] font-medium text-[var(--vault-error-text)] lg:px-[24px]"
+        >
+          {quickSearchError}
         </div>
       )}
     </>

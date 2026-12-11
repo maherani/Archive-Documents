@@ -3,10 +3,9 @@ import React, { useCallback, useState } from "react";
 import type { FolderResponse, MeResponse } from "../api/client";
 import { MobileNavDrawer } from "./MobileNavDrawer";
 import { SidebarNav, type ActiveView } from "./SidebarNav";
-import { TopHeaderBar, type QuickSearchField } from "./TopHeaderBar";
+import { TopHeaderBar } from "./TopHeaderBar";
 
 export type { ActiveView } from "./SidebarNav";
-export type { QuickSearchField } from "./TopHeaderBar";
 
 export const SIDEBAR_COLLAPSED_STORAGE_KEY = "archive_vault_sidebar_collapsed";
 
@@ -47,10 +46,10 @@ export interface AppShellProps {
   onSelectSidebarFolder: (folder: FolderResponse | null) => void;
   vaultTotalCount: number | null;
   quickSearchQuery: string;
-  quickSearchField: QuickSearchField;
+  quickSearchError: string | null;
   onQuickSearchQueryChange: (value: string) => void;
-  onQuickSearchFieldChange: (field: QuickSearchField) => void;
-  onQuickSearchSubmit: (query: string, field: QuickSearchField) => void;
+  onQuickSearchSubmit: (rawQuery: string) => void;
+  onQuickSearchClear: () => void;
   children: React.ReactNode;
 }
 
@@ -71,10 +70,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSelectSidebarFolder,
   vaultTotalCount,
   quickSearchQuery,
-  quickSearchField,
+  quickSearchError,
   onQuickSearchQueryChange,
-  onQuickSearchFieldChange,
   onQuickSearchSubmit,
+  onQuickSearchClear,
   children,
 }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
@@ -144,10 +143,10 @@ export const AppShell: React.FC<AppShellProps> = ({
           breadcrumbs={breadcrumbs}
           onNavigateBreadcrumb={onNavigateBreadcrumb}
           quickSearchQuery={quickSearchQuery}
-          quickSearchField={quickSearchField}
+          quickSearchError={quickSearchError}
           onQuickSearchQueryChange={onQuickSearchQueryChange}
-          onQuickSearchFieldChange={onQuickSearchFieldChange}
           onQuickSearchSubmit={onQuickSearchSubmit}
+          onQuickSearchClear={onQuickSearchClear}
           onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
           mobileDrawerOpen={mobileDrawerOpen}
           onSignOut={onSignOut}
