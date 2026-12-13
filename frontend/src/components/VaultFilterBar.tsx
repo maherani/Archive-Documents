@@ -14,6 +14,7 @@ import {
   CloseIcon,
   FilterIcon,
   FolderIcon,
+  PlusIcon,
   RefreshIcon,
   TagIcon,
 } from "./WorkspaceIcons";
@@ -52,6 +53,13 @@ export interface VaultFilterBarProps {
   // Actions
   onSubmitSearch: (event: React.FormEvent) => void;
   onClearFilters: () => void;
+
+  // Optional contextual Slice 9 deep-subfolder triggers (non-orange, strictly role-gated)
+  canCreateSubfolder?: boolean;
+  createSubfolderLabel?: string;
+  onOpenCreateSubfolder?: () => void;
+  canRequestSubfolder?: boolean;
+  onOpenRequestSubfolder?: () => void;
 }
 
 const PERMISSION_LABELS: Record<string, string> = {
@@ -98,6 +106,11 @@ export const VaultFilterBar: React.FC<VaultFilterBarProps> = ({
   onIncludeSubfoldersChange,
   onSubmitSearch,
   onClearFilters,
+  canCreateSubfolder = false,
+  createSubfolderLabel,
+  onOpenCreateSubfolder,
+  canRequestSubfolder = false,
+  onOpenRequestSubfolder,
 }) => {
   return (
     <div className="space-y-3">
@@ -117,28 +130,54 @@ export const VaultFilterBar: React.FC<VaultFilterBarProps> = ({
             )}
           </div>
 
-          {folderPagination && folderPagination.total_pages > 1 && (
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--vault-workspace-text-muted)]">
-              <span className="tabular-cell">
-                صفحه {toPersianDigits(folderPagination.page)} از{" "}
-                {toPersianDigits(folderPagination.total_pages)}
-              </span>
-              <button
-                type="button"
-                disabled={folderPagination.page <= 1}
-                onClick={() => onFolderPageChange(folderPagination.page - 1)}
-                className="rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2 py-0.5 text-[11px] text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] disabled:opacity-40 vault-focus-ring"
-              >
-                قبلی
-              </button>
-              <button
-                type="button"
-                disabled={folderPagination.page >= folderPagination.total_pages}
-                onClick={() => onFolderPageChange(folderPagination.page + 1)}
-                className="rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2 py-0.5 text-[11px] text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] disabled:opacity-40 vault-focus-ring"
-              >
-                بعدی
-              </button>
+          {((canCreateSubfolder && onOpenCreateSubfolder) ||
+            (canRequestSubfolder && onOpenRequestSubfolder) ||
+            (folderPagination && folderPagination.total_pages > 1)) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {canCreateSubfolder && onOpenCreateSubfolder ? (
+                <button
+                  type="button"
+                  onClick={onOpenCreateSubfolder}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--vault-workspace-text-primary)] transition hover:border-[#38BDF8]/40 hover:bg-[var(--vault-surface-active-pill)] vault-focus-ring"
+                >
+                  <PlusIcon className="h-3 w-3 shrink-0 text-[var(--vault-semantic-info)]" />
+                  <span>{createSubfolderLabel ?? "+ ایجاد زیرپوشه"}</span>
+                </button>
+              ) : canRequestSubfolder && onOpenRequestSubfolder ? (
+                <button
+                  type="button"
+                  onClick={onOpenRequestSubfolder}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--vault-workspace-text-primary)] transition hover:border-[#38BDF8]/40 hover:bg-[var(--vault-surface-active-pill)] vault-focus-ring"
+                >
+                  <PlusIcon className="h-3 w-3 shrink-0 text-[var(--vault-semantic-info)]" />
+                  <span>+ درخواست زیرپوشه</span>
+                </button>
+              ) : null}
+
+              {folderPagination && folderPagination.total_pages > 1 && (
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--vault-workspace-text-muted)]">
+                  <span className="tabular-cell">
+                    صفحه {toPersianDigits(folderPagination.page)} از{" "}
+                    {toPersianDigits(folderPagination.total_pages)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={folderPagination.page <= 1}
+                    onClick={() => onFolderPageChange(folderPagination.page - 1)}
+                    className="rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2 py-0.5 text-[11px] text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] disabled:opacity-40 vault-focus-ring"
+                  >
+                    قبلی
+                  </button>
+                  <button
+                    type="button"
+                    disabled={folderPagination.page >= folderPagination.total_pages}
+                    onClick={() => onFolderPageChange(folderPagination.page + 1)}
+                    className="rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2 py-0.5 text-[11px] text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] disabled:opacity-40 vault-focus-ring"
+                  >
+                    بعدی
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

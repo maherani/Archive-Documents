@@ -112,6 +112,17 @@ export interface FolderResponse {
   created_at: string;
 }
 
+export interface FolderTreeNodeResponse extends FolderResponse {
+  depth: number;
+  child_count: number;
+  path_segments: string[];
+}
+
+export interface FolderTreeResponse {
+  items: FolderTreeNodeResponse[];
+  total_items: number;
+}
+
 export interface FolderRequestResponse {
   id: string;
   group_id: string;
@@ -349,6 +360,12 @@ export class ApiClientError extends Error {
     if (this.status === 409 && this.code === "ORIGINAL_FOLDER_UNAVAILABLE") {
       return "پوشه مبدأ این سند در دسترس نیست؛ بازیابی انجام نشد.";
     }
+    if (this.status === 409 && this.code === "DUPLICATE_FOLDER_NAME") {
+      return "تعارض داده: پوشه‌ای با این نام در همین مسیر والد از قبل وجود دارد.";
+    }
+    if (this.status === 409 && this.code === "FOLDER_CYCLE_CONFLICT") {
+      return "تعارض داده: امکان انتقال پوشه به داخل خودش یا زیرپوشه‌های آن وجود ندارد.";
+    }
     if (this.status === 409) {
       return `تعارض داده: ${this.message}`;
     }
@@ -523,6 +540,14 @@ export class ArchiveApiClient {
     if (params?.page_size) qs.set("page_size", String(params.page_size));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.requestJson<PaginatedResponse<FolderResponse>>(`/folders${suffix}`);
+  }
+
+  listAdminFolderTree(): Promise<FolderTreeResponse> {
+    return this.requestJson<FolderTreeResponse>("/admin/folders/tree");
+  }
+
+  listGroupAdminFolderTree(groupId: string): Promise<FolderTreeResponse> {
+    return this.requestJson<FolderTreeResponse>(`/group-admin/groups/${groupId}/folders/tree`);
   }
 
   getFolder(folderId: string): Promise<FolderResponse> {

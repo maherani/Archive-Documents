@@ -5,6 +5,7 @@ import {
   type DocumentResponse,
   type FolderRequestResponse,
   type FolderResponse,
+  type FolderTreeNodeResponse,
   type GroupResponse,
   type UserResponse,
 } from "../api/client";
@@ -51,7 +52,7 @@ export const SuperAdminPage: React.FC<SuperAdminPageProps> = ({
   const [activeTab, setActiveTab] = useState<SuperAdminTabId>("users");
   const [users, setUsers] = useState<UserResponse[]>([]);
   const [groups, setGroups] = useState<GroupResponse[]>([]);
-  const [folders, setFolders] = useState<FolderResponse[]>([]);
+  const [folders, setFolders] = useState<Array<FolderResponse | FolderTreeNodeResponse>>([]);
   const [requests, setRequests] = useState<FolderRequestResponse[]>([]);
   const [documents, setDocuments] = useState<DocumentResponse[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
@@ -75,9 +76,11 @@ export const SuperAdminPage: React.FC<SuperAdminPageProps> = ({
         typeof client.listGroups === "function"
           ? client.listGroups({ page: 1, page_size: 100 })
           : Promise.resolve(emptyPage),
-        typeof client.listFolders === "function"
-          ? client.listFolders({ page: 1, page_size: 100 })
-          : Promise.resolve(emptyPage),
+        typeof client.listAdminFolderTree === "function"
+          ? client.listAdminFolderTree()
+          : typeof client.listFolders === "function"
+            ? client.listFolders({ page: 1, page_size: 100 })
+            : Promise.resolve(emptyPage),
         typeof client.listFolderRequests === "function"
           ? client.listFolderRequests({ page: 1, page_size: 100 })
           : Promise.resolve(emptyPage),

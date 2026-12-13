@@ -6,6 +6,7 @@ import {
   type FolderPermissionResponse,
   type FolderRequestResponse,
   type FolderResponse,
+  type FolderTreeNodeResponse,
   type GroupResponse,
   type PermissionLevel,
 } from "../../api/client";
@@ -14,9 +15,29 @@ import {
   formatSafeAdminError,
   isUnauthorizedError,
 } from "../../utils/adminPanelHelpers";
+import {
+  collectSubtreeFolderIds,
+  computeClampedIndentPx,
+  filterFolderTreeNodes,
+  formatFolderHierarchyPath,
+  formatFolderOptionLabel,
+  getVisibleTreeNodes,
+  normalizeFolderTreeNodes,
+  type FolderTreeNode,
+} from "../../utils/folderTree";
+import { toPersianDigits } from "../../utils/persian";
 import { DarkModalShell } from "../DarkModalShell";
 import { SystemTagChips } from "../SystemTagChips";
-import { FolderIcon, PlusIcon, ShieldLockIcon } from "../WorkspaceIcons";
+import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  CloseIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  PlusIcon,
+  SearchIcon,
+  ShieldLockIcon,
+} from "../WorkspaceIcons";
 import {
   ADMIN_TBODY_ROW_CLASS,
   ADMIN_TD_CLASS,
@@ -34,7 +55,7 @@ import { SuperAdminRecycleBinSection } from "./SuperAdminRecycleBinSection";
 
 export interface SuperAdminGovernanceTabProps {
   client: ArchiveApiClient;
-  folders: readonly FolderResponse[];
+  folders: readonly (FolderResponse | FolderTreeNodeResponse)[];
   groups: readonly GroupResponse[];
   requests: readonly FolderRequestResponse[];
   documents: readonly DocumentResponse[];
@@ -74,14 +95,60 @@ export const SuperAdminGovernanceTab: React.FC<SuperAdminGovernanceTabProps> = (
   const [createFolderError, setCreateFolderError] = useState<string | null>(null);
 
   // Edit / Move Folder Modal (`DarkModalShell`)
-  const [editingFolder, setEditingFolder] = useState<FolderResponse | null>(null);
+  const [editingFolder, setEditingFolder] = useState<FolderTreeNode | null>(null);
   const [editFolderName, setEditFolderName] = useState<string>("");
   const [editFolderParentId, setEditFolderParentId] = useState<string>("");
   const [editFolderBusy, setEditFolderBusy] = useState<boolean>(false);
   const [editFolderError, setEditFolderError] = useState<string | null>(null);
 
+  // Hierarchical folder tree expand/collapse & search filter (Slice 9)
+  const [folderSearchQuery, setFolderSearchQuery] = useState<string>("");
+  const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(() => new Set());
+
+  const treeNodes = useMemo(() => normalizeFolderTreeNodes(folders), [folders]);
+
+  const foldersById = useMemo(() => {
+    const map = new Map<string, FolderTreeNode>();
+    for (const node of treeNodes) {
+      map.set(node.id, node);
+    }
+    return map;
+  }, [treeNodes]);
+
+  const isFolderSearching = folderSearchQuery.trim().length > 0;
+
+  const displayedTreeNodes = useMemo(() => {
+    if (isFolderSearching) {
+      return filterFolderTreeNodes(treeNodes, folderSearchQuery);
+    }
+    return getVisibleTreeNodes(treeNodes, collapsedFolderIds);
+  }, [collapsedFolderIds, folderSearchQuery, isFolderSearching, treeNodes]);
+
+  const excludedEditParentIds = useMemo(() => {
+    if (!editingFolder) {
+      return new Set<string>();
+    }
+    return collectSubtreeFolderIds(treeNodes, editingFolder.id);
+  }, [editingFolder, treeNodes]);
+
+  const selectedCreateParent = newFolderParentId
+    ? (foldersById.get(newFolderParentId) ?? null)
+    : null;
+
+  const toggleFolderCollapse = (folderId: string) => {
+    setCollapsedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderId)) {
+        next.delete(folderId);
+      } else {
+        next.add(folderId);
+      }
+      return next;
+    });
+  };
+
   // Group-to-Folder Permission state
-  const [permFolderId, setPermFolderId] = useState<string>(folders[0]?.id ?? "");
+  const [permFolderId, setPermFolderId] = useState<string>(treeNodes[0]?.id ?? "");
   const [permGroupId, setPermGroupId] = useState<string>("");
   const [permLevel, setPermLevel] = useState<PermissionLevel>("READ");
   const [folderPermissions, setFolderPermissions] = useState<FolderPermissionResponse[]>([]);
@@ -99,10 +166,10 @@ export const SuperAdminGovernanceTab: React.FC<SuperAdminGovernanceTabProps> = (
 
   useEffect(() => {
     setPermFolderId((prev) => {
-      if (prev && folders.some((f) => f.id === prev)) return prev;
-      return folders[0]?.id ?? "";
+      if (prev && treeNodes.some((f) => f.id === prev)) return prev;
+      return treeNodes[0]?.id ?? "";
     });
-  }, [folders]);
+  }, [treeNodes]);
 
   const groupsById = useMemo(() => {
     const map = new Map<string, GroupResponse>();
@@ -374,9 +441,9 @@ export const SuperAdminGovernanceTab: React.FC<SuperAdminGovernanceTabProps> = (
               <option value="" className="bg-[#151A23] text-[#F1F5F9]">
                 انتخاب پوشه...
               </option>
-              {folders.map((f) => (
+              {treeNodes.map((f) => (
                 <option key={f.id} value={f.id} className="bg-[#151A23] text-[#F1F5F9]">
-                  {f.name}
+                  {formatFolderOptionLabel(f)}
                 </option>
               ))}
             </select>
@@ -496,9 +563,9 @@ export const SuperAdminGovernanceTab: React.FC<SuperAdminGovernanceTabProps> = (
               <option value="" className="bg-[#151A23] text-[#F1F5F9]">
                 انتخاب پوشه مقصد...
               </option>
-              {folders.map((f) => (
+              {treeNodes.map((f) => (
                 <option key={f.id} value={f.id} className="bg-[#151A23] text-[#F1F5F9]">
-                  {f.name}
+                  {formatFolderOptionLabel(f)}
                 </option>
               ))}
             </select>
@@ -540,77 +607,126 @@ export const SuperAdminGovernanceTab: React.FC<SuperAdminGovernanceTabProps> = (
               </tr>
             </thead>
             <tbody>
-              {requests.map((req) => (
-                <tr key={req.id} className={ADMIN_TBODY_ROW_CLASS}>
-                  <td className={ADMIN_TD_CLASS}>
-                    <span className="font-semibold">{req.proposed_name}</span>
-                  </td>
-                  <td className={ADMIN_TD_CLASS}>
-                    <RequestStatusBadge status={req.status} />
-                  </td>
-                  <td className={ADMIN_TD_CLASS}>
-                    {req.status === "PENDING" ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          aria-label={`نام اصلاح‌شده برای ${req.proposed_name}`}
-                          placeholder="نام اصلاح‌شده (اختیاری)"
-                          value={adjustedNames[req.id] ?? ""}
-                          onChange={(e) =>
-                            setAdjustedNames((prev) => ({ ...prev, [req.id]: e.target.value }))
-                          }
-                          className="h-[32px] rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 text-[11px] text-[var(--vault-workspace-text-primary)] placeholder:text-[var(--vault-workspace-text-muted)] vault-focus-ring"
-                        />
-                        <input
-                          type="text"
-                          aria-label={`دلیل تصمیم برای ${req.proposed_name}`}
-                          placeholder="توضیح / دلیل رد"
-                          value={decisionReasons[req.id] ?? ""}
-                          onChange={(e) =>
-                            setDecisionReasons((prev) => ({ ...prev, [req.id]: e.target.value }))
-                          }
-                          className="h-[32px] rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 text-[11px] text-[var(--vault-workspace-text-primary)] placeholder:text-[var(--vault-workspace-text-muted)] vault-focus-ring"
-                        />
-                        <button
-                          type="button"
-                          disabled={actionBusy}
-                          onClick={() => void handleApproveRequest(req)}
-                          className="rounded-[7px] border border-[#22C55E]/30 bg-[var(--vault-semantic-success-tint)] px-3 py-1 text-[11px] font-semibold text-[var(--vault-semantic-success)] transition hover:opacity-90 disabled:opacity-45 vault-focus-ring"
+              {requests.map((req) => {
+                const parentNode = foldersById.get(req.parent_folder_id);
+                const parentPathLabel = parentNode
+                  ? formatFolderHierarchyPath(parentNode)
+                  : req.parent_folder_id.slice(0, 8);
+                return (
+                  <tr key={req.id} className={ADMIN_TBODY_ROW_CLASS}>
+                    <td className={ADMIN_TD_CLASS}>
+                      <div className="min-w-0 space-y-0.5">
+                        <span className="block font-semibold">{req.proposed_name}</span>
+                        <span
+                          title={parentPathLabel}
+                          className="block max-w-[260px] truncate text-[11px] text-[var(--vault-workspace-text-muted)]"
                         >
-                          تأیید
-                        </button>
-                        <button
-                          type="button"
-                          disabled={actionBusy}
-                          onClick={() => void handleRejectRequest(req)}
-                          className="rounded-[7px] border border-[#EF4444]/30 bg-[var(--vault-semantic-danger-tint)] px-3 py-1 text-[11px] font-semibold text-[var(--vault-semantic-danger)] transition hover:opacity-90 disabled:opacity-45 vault-focus-ring"
-                        >
-                          رد
-                        </button>
+                          والد: {parentPathLabel}
+                        </span>
                       </div>
-                    ) : (
-                      <span className="text-[11px] text-[var(--vault-workspace-text-secondary)]">
-                        {req.approved_name ?? req.decision_reason ?? "—"}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className={ADMIN_TD_CLASS}>
+                      <RequestStatusBadge status={req.status} />
+                    </td>
+                    <td className={ADMIN_TD_CLASS}>
+                      {req.status === "PENDING" ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            aria-label={`نام اصلاح‌شده برای ${req.proposed_name}`}
+                            placeholder="نام اصلاح‌شده (اختیاری)"
+                            value={adjustedNames[req.id] ?? ""}
+                            onChange={(e) =>
+                              setAdjustedNames((prev) => ({ ...prev, [req.id]: e.target.value }))
+                            }
+                            className="h-[32px] rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 text-[11px] text-[var(--vault-workspace-text-primary)] placeholder:text-[var(--vault-workspace-text-muted)] vault-focus-ring"
+                          />
+                          <input
+                            type="text"
+                            aria-label={`دلیل تصمیم برای ${req.proposed_name}`}
+                            placeholder="توضیح / دلیل رد"
+                            value={decisionReasons[req.id] ?? ""}
+                            onChange={(e) =>
+                              setDecisionReasons((prev) => ({ ...prev, [req.id]: e.target.value }))
+                            }
+                            className="h-[32px] rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 text-[11px] text-[var(--vault-workspace-text-primary)] placeholder:text-[var(--vault-workspace-text-muted)] vault-focus-ring"
+                          />
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={() => void handleApproveRequest(req)}
+                            className="rounded-[7px] border border-[#22C55E]/30 bg-[var(--vault-semantic-success-tint)] px-3 py-1 text-[11px] font-semibold text-[var(--vault-semantic-success)] transition hover:opacity-90 disabled:opacity-45 vault-focus-ring"
+                          >
+                            تأیید
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={() => void handleRejectRequest(req)}
+                            className="rounded-[7px] border border-[#EF4444]/30 bg-[var(--vault-semantic-danger-tint)] px-3 py-1 text-[11px] font-semibold text-[var(--vault-semantic-danger)] transition hover:opacity-90 disabled:opacity-45 vault-focus-ring"
+                          >
+                            رد
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[var(--vault-workspace-text-secondary)]">
+                          {req.approved_name ?? req.decision_reason ?? "—"}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </AdminTableShell>
         )}
       </section>
 
-      {/* Folders Directory Table */}
+      {/* Folders Directory Hierarchical Tree Table (Slice 9) */}
       <section aria-label="فهرست پوشه‌های سامانه" className="min-w-0 space-y-2.5">
-        <h2 className="text-[13px] font-bold text-[var(--vault-workspace-text-primary)]">
-          فهرست پوشه‌های سامانه
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="text-[13px] font-bold text-[var(--vault-workspace-text-primary)]">
+              فهرست پوشه‌های سامانه
+            </h2>
+            {treeNodes.length > 0 && (
+              <span className="tabular-cell rounded-full border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2 py-0.5 text-[10px] font-medium text-[var(--vault-workspace-text-muted)]">
+                {toPersianDigits(treeNodes.length)} پوشه
+              </span>
+            )}
+          </div>
+
+          {treeNodes.length > 0 && (
+            <div className="relative flex w-full min-w-0 items-center sm:w-[260px]">
+              <SearchIcon className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--vault-workspace-text-muted)]" />
+              <input
+                type="text"
+                aria-label="جست‌وجو در درخت پوشه‌های سامانه"
+                placeholder="جست‌وجوی نام یا مسیر پوشه..."
+                value={folderSearchQuery}
+                onChange={(e) => setFolderSearchQuery(e.target.value)}
+                className="h-[34px] w-full rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] pr-8 pl-8 text-[12px] text-[var(--vault-workspace-text-primary)] placeholder:text-[var(--vault-workspace-text-muted)] vault-focus-ring"
+              />
+              {folderSearchQuery && (
+                <button
+                  type="button"
+                  aria-label="پاک کردن جست‌وجوی پوشه‌ها"
+                  onClick={() => setFolderSearchQuery("")}
+                  className="absolute left-2 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--vault-workspace-text-muted)] transition hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                >
+                  <CloseIcon className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
         {parentLoading ? (
           <AdminSkeletonRows rows={3} label="در حال بارگذاری پوشه‌ها..." />
-        ) : folders.length === 0 ? (
+        ) : treeNodes.length === 0 ? (
           <AdminEmptyState title="پوشه‌ای در سامانه ثبت نشده است." />
+        ) : displayedTreeNodes.length === 0 ? (
+          <AdminEmptyState title="پوشه‌ای مطابق عبارت جست‌وجو یافت نشد." />
         ) : (
           <AdminTableShell ariaLabel="جدول پوشه‌های سامانه">
             <thead>
@@ -630,39 +746,98 @@ export const SuperAdminGovernanceTab: React.FC<SuperAdminGovernanceTabProps> = (
               </tr>
             </thead>
             <tbody>
-              {folders.map((folder) => (
-                <tr key={folder.id} className={ADMIN_TBODY_ROW_CLASS}>
-                  <td className={ADMIN_TD_CLASS}>
-                    <span className="font-semibold">{folder.name}</span>
-                  </td>
-                  <td className={ADMIN_TD_CLASS}>
-                    <SystemTagChips tags={folder.system_tags} variant="dark" />
-                  </td>
-                  <td className={ADMIN_TD_CLASS}>
-                    <span
-                      dir="ltr"
-                      title={folder.id}
-                      className="tabular-cell font-mono text-[11px] text-[var(--vault-workspace-text-muted)]"
-                    >
-                      {folder.id.slice(0, 8)}
-                    </span>
-                  </td>
-                  <td className={ADMIN_TD_CLASS}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingFolder(folder);
-                        setEditFolderName(folder.name);
-                        setEditFolderParentId(folder.parent_id ?? "");
-                        setEditFolderError(null);
-                      }}
-                      className="rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
-                    >
-                      ویرایش / جابه‌جایی
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {displayedTreeNodes.map((folder) => {
+                const hasChildren = folder.child_count > 0;
+                const isCollapsed = !isFolderSearching && collapsedFolderIds.has(folder.id);
+                const fullPath = formatFolderHierarchyPath(folder);
+                const indentPx = computeClampedIndentPx(folder.depth, false);
+
+                return (
+                  <tr key={folder.id} className={ADMIN_TBODY_ROW_CLASS}>
+                    <td className={ADMIN_TD_CLASS}>
+                      <div
+                        className="flex min-w-0 items-center gap-1.5"
+                        style={{ paddingRight: `${indentPx}px` }}
+                      >
+                        {hasChildren ? (
+                          <button
+                            type="button"
+                            aria-expanded={!isCollapsed}
+                            aria-label={isCollapsed ? "باز کردن زیرپوشه‌ها" : "بستن زیرپوشه‌ها"}
+                            onClick={() => toggleFolderCollapse(folder.id)}
+                            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                          >
+                            {isCollapsed ? (
+                              <ChevronLeftIcon className="h-3 w-3" />
+                            ) : (
+                              <ChevronDownIcon className="h-3 w-3" />
+                            )}
+                          </button>
+                        ) : (
+                          <span aria-hidden="true" className="inline-block h-5 w-5 shrink-0" />
+                        )}
+                        {hasChildren && !isCollapsed ? (
+                          <FolderOpenIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-semantic-info)]" />
+                        ) : (
+                          <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-workspace-text-muted)]" />
+                        )}
+                        <span
+                          title={fullPath}
+                          className="max-w-[240px] truncate font-semibold text-[var(--vault-workspace-text-primary)]"
+                        >
+                          {folder.name}
+                        </span>
+                        {folder.depth > 0 && (
+                          <span className="tabular-cell shrink-0 rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--vault-workspace-text-muted)]">
+                            لایه {toPersianDigits(folder.depth + 1)}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className={ADMIN_TD_CLASS}>
+                      <SystemTagChips tags={folder.system_tags} variant="dark" />
+                    </td>
+                    <td className={ADMIN_TD_CLASS}>
+                      <span
+                        dir="ltr"
+                        title={folder.id}
+                        className="tabular-cell font-mono text-[11px] text-[var(--vault-workspace-text-muted)]"
+                      >
+                        {folder.id.slice(0, 8)}
+                      </span>
+                    </td>
+                    <td className={ADMIN_TD_CLASS}>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewFolderName("");
+                            setNewFolderParentId(folder.id);
+                            setCreateFolderError(null);
+                            setShowCreateFolderModal(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-[7px] border border-[#38BDF8]/30 bg-[var(--vault-semantic-info-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--vault-semantic-info)] transition hover:opacity-90 vault-focus-ring"
+                        >
+                          <PlusIcon className="h-3 w-3 shrink-0" />
+                          <span>+ زیرپوشه</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingFolder(folder);
+                            setEditFolderName(folder.name);
+                            setEditFolderParentId(folder.parent_id ?? "");
+                            setEditFolderError(null);
+                          }}
+                          className="rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                        >
+                          ویرایش / جابه‌جایی
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </AdminTableShell>
         )}
@@ -725,12 +900,28 @@ export const SuperAdminGovernanceTab: React.FC<SuperAdminGovernanceTabProps> = (
               <option value="" className="bg-[#151A23] text-[#F1F5F9]">
                 سطح ریشه (Root)
               </option>
-              {folders.map((f) => (
+              {treeNodes.map((f) => (
                 <option key={f.id} value={f.id} className="bg-[#151A23] text-[#F1F5F9]">
-                  {f.name}
+                  {formatFolderOptionLabel(f)}
                 </option>
               ))}
             </select>
+            <p
+              data-testid="sa-create-folder-parent-preview"
+              className="truncate rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--vault-workspace-text-secondary)]"
+              title={
+                selectedCreateParent
+                  ? formatFolderHierarchyPath(selectedCreateParent)
+                  : "سطح ریشه (Root)"
+              }
+            >
+              مسیر مقصد:{" "}
+              <strong className="font-semibold text-[var(--vault-workspace-text-primary)]">
+                {selectedCreateParent
+                  ? formatFolderHierarchyPath(selectedCreateParent)
+                  : "سطح ریشه (Root)"}
+              </strong>
+            </p>
           </div>
         </DarkModalShell>
       )}
@@ -784,11 +975,11 @@ export const SuperAdminGovernanceTab: React.FC<SuperAdminGovernanceTabProps> = (
               <option value="" className="bg-[#151A23] text-[#F1F5F9]">
                 سطح ریشه (Root)
               </option>
-              {folders
-                .filter((f) => f.id !== editingFolder.id)
+              {treeNodes
+                .filter((f) => !excludedEditParentIds.has(f.id))
                 .map((f) => (
                   <option key={f.id} value={f.id} className="bg-[#151A23] text-[#F1F5F9]">
-                    {f.name}
+                    {formatFolderOptionLabel(f)}
                   </option>
                 ))}
             </select>

@@ -42,6 +42,7 @@ from app.infrastructure.db.orm_models import FolderCreationRequestORM, FolderORM
 from app.infrastructure.db.repositories.folder_permission_repo import (
     AuthorizedFolderRow,
     FolderRepository,
+    FolderTreeRow,
 )
 
 
@@ -168,6 +169,66 @@ class FolderService:
             effective_permission=effective,
             system_tags=tags_map.get(folder.id, []),
         )
+
+    async def list_admin_folder_tree(
+        self,
+        session: AsyncSession,
+        actor: ActorContext,
+    ) -> list[FolderTreeRow]:
+        """Return full active folder hierarchy across all depths (Super Admin only, fail-closed)."""
+        await self._authz.require_super_admin(
+            actor,
+            denied_action="ADMIN_FOLDER_TREE_LIST",
+            audit_service=self._audit,
+            target_type=AuditTargetType.FOLDER,
+        )
+        items = await self._folders.list_full_folder_tree_for_super_admin(session)
+
+        await self._audit.record_and_commit(
+            actor=actor,
+            action_type=AuditActionType.DOCUMENT_LIST_SEARCH,
+            outcome=AuditOutcome.SUCCESS,
+            reason_code="OK",
+            target_type=AuditTargetType.FOLDER,
+            safe_details=AuditSafeDetails(
+                result_count=len(items),
+                detail_note="Super Admin full folder hierarchy tree listed",
+            ),
+        )
+        return items
+
+    async def list_group_admin_folder_tree(
+        self,
+        session: AsyncSession,
+        actor: ActorContext,
+        *,
+        group_id: UUID,
+    ) -> list[FolderTreeRow]:
+        """Return single-group authorized folder tree across all depths (Group Admin only)."""
+        await self._authz.require_group_admin(
+            actor,
+            group_id=group_id,
+            denied_action="GROUP_ADMIN_FOLDER_TREE_LIST",
+            audit_service=self._audit,
+        )
+        items = await self._folders.list_authorized_folder_tree_for_group(
+            session,
+            group_id=group_id,
+        )
+
+        await self._audit.record_and_commit(
+            actor=actor,
+            action_type=AuditActionType.GROUP_ACTIVITY_INSPECT,
+            outcome=AuditOutcome.SUCCESS,
+            reason_code="OK",
+            target_type=AuditTargetType.GROUP,
+            target_id=group_id,
+            safe_details=AuditSafeDetails(
+                result_count=len(items),
+                detail_note="Group Admin authorized folder hierarchy tree listed",
+            ),
+        )
+        return items
 
     # ------------------------------------------------------------------
     # Super Admin — Direct Folder Create, Rename & Cycle-Safe Move

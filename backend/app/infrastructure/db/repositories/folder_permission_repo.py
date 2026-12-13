@@ -12,7 +12,7 @@ Enforces canonical `data-model.md` constraints:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -38,6 +38,93 @@ class AuthorizedFolderRow:
     folder: FolderORM
     effective_permission: EffectivePermission
     system_tags: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class FolderTreeRow:
+    """Folder record enriched with iterative DFS depth, child count, and authorized path."""
+
+    folder: FolderORM
+    parent_id: UUID | None
+    depth: int
+    child_count: int
+    path_segments: list[str]
+    effective_permission: EffectivePermission
+    system_tags: list[str]
+
+
+def _build_dfs_folder_tree(
+    folder_permissions: Sequence[tuple[FolderORM, EffectivePermission]],
+    tags_map: Mapping[UUID, list[str]],
+    *,
+    expose_unauthorized_parent_id: bool = False,
+) -> list[FolderTreeRow]:
+    """Assemble a deterministic pre-order DFS folder tree using an explicit iterative stack.
+
+    Avoids Python recursion limits on arbitrarily deep folder chains (e.g. depth 30+).
+    When `expose_unauthorized_parent_id=False` (Group Admin tree), any node whose parent is
+    outside the authorized set becomes an entry root (`parent_id=None`, `depth=0`, and
+    `path_segments=[folder.name]`) so unauthorized ancestor IDs and names never leak.
+    """
+    if not folder_permissions:
+        return []
+
+    perm_by_id: dict[UUID, EffectivePermission] = {
+        folder.id: perm for folder, perm in folder_permissions
+    }
+    authorized_ids = set(perm_by_id.keys())
+
+    children_by_parent: dict[UUID | None, list[FolderORM]] = {}
+    for folder, _ in folder_permissions:
+        in_tree_parent = (
+            folder.parent_id
+            if (folder.parent_id is not None and folder.parent_id in authorized_ids)
+            else None
+        )
+        children_by_parent.setdefault(in_tree_parent, []).append(folder)
+
+    for sibling_list in children_by_parent.values():
+        sibling_list.sort(key=lambda f: (f.name_normalized, str(f.id)))
+
+    roots = children_by_parent.get(None, [])
+    # Explicit stack entries: (folder, effective_tree_parent_id, depth, ancestor_path_segments)
+    stack: list[tuple[FolderORM, UUID | None, int, tuple[str, ...]]] = [
+        (root, None, 0, ()) for root in reversed(roots)
+    ]
+
+    result: list[FolderTreeRow] = []
+    visited: set[UUID] = set()
+
+    while stack:
+        folder, tree_parent_id, depth, ancestor_path = stack.pop()
+        if folder.id in visited:
+            continue
+        visited.add(folder.id)
+
+        children = children_by_parent.get(folder.id, [])
+        path_segments = [*ancestor_path, folder.name]
+        emitted_parent_id = (
+            folder.parent_id if expose_unauthorized_parent_id else tree_parent_id
+        )
+
+        result.append(
+            FolderTreeRow(
+                folder=folder,
+                parent_id=emitted_parent_id,
+                depth=depth,
+                child_count=len(children),
+                path_segments=path_segments,
+                effective_permission=perm_by_id[folder.id],
+                system_tags=list(tags_map.get(folder.id, [])),
+            )
+        )
+
+        next_ancestor_path = tuple(path_segments)
+        for child in reversed(children):
+            if child.id not in visited:
+                stack.append((child, folder.id, depth + 1, next_ancestor_path))
+
+    return result
 
 
 def _rank_to_effective(rank: int | None) -> EffectivePermission:
@@ -327,6 +414,78 @@ class FolderRepository:
             for row in rows
         ]
         return items, total_items
+
+    async def list_full_folder_tree_for_super_admin(
+        self,
+        session: AsyncSession,
+    ) -> list[FolderTreeRow]:
+        """Return every active folder across arbitrary depths in iterative DFS pre-order."""
+        stmt = (
+            select(FolderORM)
+            .where(FolderORM.deleted_at.is_(None))
+            .order_by(FolderORM.name_normalized.asc(), FolderORM.id.asc())
+        )
+        folders = list((await session.execute(stmt)).scalars().all())
+        tags_map = await self.get_system_tags_map(session, [f.id for f in folders])
+        return _build_dfs_folder_tree(
+            [(f, EffectivePermission.ADMIN) for f in folders],
+            tags_map,
+            expose_unauthorized_parent_id=True,
+        )
+
+    async def list_authorized_folder_tree_for_group(
+        self,
+        session: AsyncSession,
+        *,
+        group_id: UUID,
+    ) -> list[FolderTreeRow]:
+        """Return the complete folder tree authorized strictly for `group_id` via `folder_closure`.
+
+        Isolates single-group scope (zero leakage from other groups a multi-group or dual-role
+        user may belong to) and strips unauthorized parent IDs and ancestor path segments.
+        """
+        rank_expr = func.max(
+            case(
+                (GroupFolderPermissionORM.permission_level == PermissionLevel.WRITE.value, 2),
+                (GroupFolderPermissionORM.permission_level == PermissionLevel.READ.value, 1),
+                else_=0,
+            )
+        ).label("effective_rank")
+
+        group_authorized_cte = (
+            select(
+                FolderClosureORM.descendant_id.label("folder_id"),
+                rank_expr,
+            )
+            .select_from(FolderClosureORM)
+            .join(
+                GroupFolderPermissionORM,
+                GroupFolderPermissionORM.folder_id == FolderClosureORM.ancestor_id,
+            )
+            .where(GroupFolderPermissionORM.group_id == group_id)
+            .group_by(FolderClosureORM.descendant_id)
+            .cte("group_authorized_folders")
+        )
+
+        stmt = (
+            select(FolderORM, group_authorized_cte.c.effective_rank)
+            .join(group_authorized_cte, group_authorized_cte.c.folder_id == FolderORM.id)
+            .where(FolderORM.deleted_at.is_(None))
+            .order_by(FolderORM.name_normalized.asc(), FolderORM.id.asc())
+        )
+        rows = (await session.execute(stmt)).all()
+        folder_perms: list[tuple[FolderORM, EffectivePermission]] = []
+        for row in rows:
+            effective = _rank_to_effective(row[1])
+            if effective.allows_read():
+                folder_perms.append((row[0], effective))
+
+        tags_map = await self.get_system_tags_map(session, [f.id for f, _ in folder_perms])
+        return _build_dfs_folder_tree(
+            folder_perms,
+            tags_map,
+            expose_unauthorized_parent_id=False,
+        )
 
     # ------------------------------------------------------------------
     # Folder Creation Requests

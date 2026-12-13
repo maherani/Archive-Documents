@@ -23,6 +23,10 @@ import {
   UploadDocumentModal,
 } from "../components/DocumentModals";
 import { SoftDeleteDocumentModal } from "../components/DocumentLifecycleModals";
+import {
+  VaultCreateSubfolderModal,
+  VaultRequestSubfolderModal,
+} from "../components/FolderQuickActionModals";
 import { VaultDocumentsTable } from "../components/VaultDocumentsTable";
 import { VaultFilterBar } from "../components/VaultFilterBar";
 import { VaultToolbar } from "../components/VaultToolbar";
@@ -121,8 +125,10 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
-  // Active modals & Document Inspector drawer (Slice 3)
+  // Active modals & Document Inspector drawer (Slice 3 + Slice 9 contextual folder modals)
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const [showCreateSubfolderModal, setShowCreateSubfolderModal] = useState(false);
+  const [showRequestSubfolderModal, setShowRequestSubfolderModal] = useState(false);
   const [editingDoc, setEditingDoc] = useState<DocumentResponse | null>(null);
   const [versioningDoc, setVersioningDoc] = useState<DocumentResponse | null>(null);
   const [softDeletingDoc, setSoftDeletingDoc] = useState<DocumentResponse | null>(null);
@@ -144,6 +150,25 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
 
   const activeFolder = breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1] : null;
   const canManageLifecycle = canManageDocumentLifecycle(me);
+  const activeBreadcrumbPath =
+    breadcrumbs.length > 0 ? breadcrumbs.map((crumb) => crumb.name).join(" / ") : null;
+
+  const canCreateSubfolder =
+    me.user.is_super_admin && typeof client.createFolderDirect === "function";
+  const administeredGroupId = me.administered_group_ids[0] ?? null;
+  const administeredGroupName = useMemo(() => {
+    if (!administeredGroupId) return "گروه تحت مدیریت";
+    return (
+      me.groups.find((g) => g.id === administeredGroupId)?.name ??
+      me.groups.find((g) => g.is_group_admin)?.name ??
+      "گروه تحت مدیریت"
+    );
+  }, [administeredGroupId, me.groups]);
+  const canRequestSubfolder =
+    !me.user.is_super_admin &&
+    administeredGroupId !== null &&
+    activeFolder !== null &&
+    typeof client.submitFolderRequest === "function";
 
   const uploadCapability = useMemo(
     () =>
@@ -504,6 +529,34 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     await loadDocuments({ page: 1 });
   };
 
+  const handleVaultCreateSubfolder = async (payload: {
+    name: string;
+    parent_id: string | null;
+  }) => {
+    await client.createFolderDirect(payload);
+    setShowCreateSubfolderModal(false);
+    setBannerError(null);
+    setBannerSuccess(
+      payload.parent_id
+        ? `زیرپوشه «${payload.name}» با موفقیت در مسیر فعلی ایجاد شد.`
+        : `پوشه «${payload.name}» با موفقیت در سطح ریشه ایجاد شد.`,
+    );
+    await loadFolders(activeFolder?.id, 1);
+  };
+
+  const handleVaultRequestSubfolder = async (payload: {
+    group_id: string;
+    parent_folder_id: string;
+    proposed_name: string;
+  }) => {
+    await client.submitFolderRequest(payload);
+    setShowRequestSubfolderModal(false);
+    setBannerError(null);
+    setBannerSuccess(
+      `درخواست ایجاد زیرپوشه «${payload.proposed_name}» برای تأیید مدیر ارشد ثبت شد.`,
+    );
+  };
+
   const handleMetadataEditSubmit = async (
     documentId: string,
     payload: DocumentMetadataUpdateInput,
@@ -711,6 +764,11 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
         onIncludeSubfoldersChange={setIncludeSubfolders}
         onSubmitSearch={handleSearchSubmit}
         onClearFilters={handleClearFilters}
+        canCreateSubfolder={canCreateSubfolder}
+        createSubfolderLabel={activeFolder ? "+ ایجاد زیرپوشه" : "+ ایجاد پوشه"}
+        onOpenCreateSubfolder={() => setShowCreateSubfolderModal(true)}
+        canRequestSubfolder={canRequestSubfolder}
+        onOpenRequestSubfolder={() => setShowRequestSubfolderModal(true)}
       />
 
       {/* Dark High-Density Documents Data Table (US3 & US4) */}
@@ -787,6 +845,31 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
         />
       )}
 
+      {canCreateSubfolder && showCreateSubfolderModal && (
+        <VaultCreateSubfolderModal
+          parentFolder={activeFolder}
+          parentBreadcrumbPath={activeBreadcrumbPath}
+          onClose={() => setShowCreateSubfolderModal(false)}
+          onSubmit={handleVaultCreateSubfolder}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+
+      {canRequestSubfolder &&
+        showRequestSubfolderModal &&
+        activeFolder &&
+        administeredGroupId && (
+          <VaultRequestSubfolderModal
+            groupId={administeredGroupId}
+            groupName={administeredGroupName}
+            parentFolder={activeFolder}
+            parentBreadcrumbPath={activeBreadcrumbPath ?? activeFolder.name}
+            onClose={() => setShowRequestSubfolderModal(false)}
+            onSubmit={handleVaultRequestSubfolder}
+            onUnauthorized={onUnauthorized}
+          />
+        )}
+
       {inspectorDoc && (
         <DocumentInspectorDrawer
           document={inspectorDoc}
@@ -806,7 +889,12 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
             setInspectorActionSuccess(null);
           }}
           hasStackedModal={Boolean(
-            showUploadModal || editingDoc || versioningDoc || softDeletingDoc,
+            showUploadModal ||
+              showCreateSubfolderModal ||
+              showRequestSubfolderModal ||
+              editingDoc ||
+              versioningDoc ||
+              softDeletingDoc,
           )}
           onClose={handleCloseInspector}
           onDownloadCurrent={(docId) => handleInspectorDownload(docId)}

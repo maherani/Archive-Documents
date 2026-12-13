@@ -7,6 +7,7 @@ import {
   type DocumentResponse,
   type FolderRequestResponse,
   type FolderResponse,
+  type FolderTreeNodeResponse,
   type GroupMemberResponse,
   type MeResponse,
 } from "../api/client";
@@ -32,9 +33,14 @@ import { DarkModalShell } from "../components/DarkModalShell";
 import { SystemTagChips } from "../components/SystemTagChips";
 import {
   AuditLogIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  CloseIcon,
   FolderIcon,
+  FolderOpenIcon,
   GroupAdminIcon,
   PlusIcon,
+  SearchIcon,
   ShieldLockIcon,
 } from "../components/WorkspaceIcons";
 import {
@@ -42,7 +48,17 @@ import {
   formatSafeAdminError,
   isUnauthorizedError,
 } from "../utils/adminPanelHelpers";
+import {
+  computeClampedIndentPx,
+  filterFolderTreeNodes,
+  formatFolderHierarchyPath,
+  formatFolderOptionLabel,
+  getVisibleTreeNodes,
+  normalizeFolderTreeNodes,
+  type FolderTreeNode,
+} from "../utils/folderTree";
 import { formatJalaliDateTimeFromIso } from "../utils/jalali";
+import { toPersianDigits } from "../utils/persian";
 
 export interface GroupAdminPageProps {
   client: ArchiveApiClient;
@@ -79,8 +95,10 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
 
   const [members, setMembers] = useState<GroupMemberResponse[]>([]);
   const [requests, setRequests] = useState<FolderRequestResponse[]>([]);
-  const [folders, setFolders] = useState<FolderResponse[]>([]);
+  const [folders, setFolders] = useState<Array<FolderResponse | FolderTreeNodeResponse>>([]);
   const [selectedFolderId, setSelectedFolderId] = useState<string>("");
+  const [folderSearchQuery, setFolderSearchQuery] = useState<string>("");
+  const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(() => new Set());
   const [activityLogs, setActivityLogs] = useState<AuditLogResponse[]>([]);
   const [groupDocs, setGroupDocs] = useState<DocumentResponse[]>([]);
 
@@ -104,10 +122,45 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
     return matched?.name ?? "گروه تحت مدیریت";
   }, [administeredGroups, selectedGroupId]);
 
+  const treeNodes = useMemo(() => normalizeFolderTreeNodes(folders), [folders]);
+
+  const foldersById = useMemo(() => {
+    const map = new Map<string, FolderTreeNode>();
+    for (const node of treeNodes) {
+      map.set(node.id, node);
+    }
+    return map;
+  }, [treeNodes]);
+
+  const isFolderSearching = folderSearchQuery.trim().length > 0;
+
+  const displayedTreeNodes = useMemo(() => {
+    if (isFolderSearching) {
+      return filterFolderTreeNodes(treeNodes, folderSearchQuery);
+    }
+    return getVisibleTreeNodes(treeNodes, collapsedFolderIds);
+  }, [collapsedFolderIds, folderSearchQuery, isFolderSearching, treeNodes]);
+
   const selectedFolder = useMemo(
-    () => folders.find((f) => f.id === selectedFolderId) ?? folders[0] ?? null,
-    [folders, selectedFolderId],
+    () => treeNodes.find((f) => f.id === selectedFolderId) ?? treeNodes[0] ?? null,
+    [treeNodes, selectedFolderId],
   );
+
+  const selectedModalParent = modalParentFolderId
+    ? (foldersById.get(modalParentFolderId) ?? null)
+    : null;
+
+  const toggleFolderCollapse = (folderId: string) => {
+    setCollapsedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderId)) {
+        next.delete(folderId);
+      } else {
+        next.add(folderId);
+      }
+      return next;
+    });
+  };
 
   const loadCoreData = useCallback(async () => {
     if (!selectedGroupId) return;
@@ -128,12 +181,14 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
               items: [],
               pagination: { page: 1, page_size: 50, total_items: 0, total_pages: 0 },
             }),
-        typeof client.listFolders === "function"
-          ? client.listFolders({ page: 1, page_size: 100 })
-          : Promise.resolve({
-              items: [],
-              pagination: { page: 1, page_size: 100, total_items: 0, total_pages: 0 },
-            }),
+        typeof client.listGroupAdminFolderTree === "function"
+          ? client.listGroupAdminFolderTree(selectedGroupId)
+          : typeof client.listFolders === "function"
+            ? client.listFolders({ page: 1, page_size: 100 })
+            : Promise.resolve({
+                items: [],
+                pagination: { page: 1, page_size: 100, total_items: 0, total_pages: 0 },
+              }),
       ]);
 
       if (!loadGuardRef.current.isLatest(seq)) return;
@@ -204,6 +259,8 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
   }, [activeView, client, onUnauthorized, selectedGroupId]);
 
   useEffect(() => {
+    setFolderSearchQuery("");
+    setCollapsedFolderIds(new Set());
     void loadCoreData();
   }, [loadCoreData]);
 
@@ -211,10 +268,15 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
     void loadActivityData();
   }, [loadActivityData]);
 
-  const handleOpenRequestModal = () => {
+  const handleOpenRequestModal = (presetParentFolderId?: string) => {
     setModalError(null);
     setModalProposedName("");
-    setModalParentFolderId(selectedFolder?.id ?? folders[0]?.id ?? "");
+    const targetParentId =
+      presetParentFolderId ?? selectedFolder?.id ?? treeNodes[0]?.id ?? "";
+    if (presetParentFolderId) {
+      setSelectedFolderId(presetParentFolderId);
+    }
+    setModalParentFolderId(targetParentId);
     setShowRequestModal(true);
   };
 
@@ -419,7 +481,7 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
                   <button
                     type="button"
                     data-primary-cta="true"
-                    onClick={handleOpenRequestModal}
+                    onClick={() => handleOpenRequestModal()}
                     className="vault-cta-orange inline-flex shrink-0 items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-[12px] font-bold text-[var(--vault-workspace-text-primary)] transition vault-focus-ring"
                   >
                     <PlusIcon className="h-3.5 w-3.5 shrink-0" />
@@ -427,42 +489,118 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
                   </button>
                 </div>
 
-                {folders.length === 0 ? (
+                {treeNodes.length > 0 && (
+                  <div className="relative flex min-w-0 items-center">
+                    <SearchIcon className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--vault-workspace-text-muted)]" />
+                    <input
+                      type="text"
+                      aria-label="جست‌وجو در پوشه‌های مجاز گروه"
+                      placeholder="جست‌وجوی نام یا مسیر پوشه..."
+                      value={folderSearchQuery}
+                      onChange={(e) => setFolderSearchQuery(e.target.value)}
+                      className="h-[34px] w-full rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] pr-8 pl-8 text-[12px] text-[var(--vault-workspace-text-primary)] placeholder:text-[var(--vault-workspace-text-muted)] vault-focus-ring"
+                    />
+                    {folderSearchQuery && (
+                      <button
+                        type="button"
+                        aria-label="پاک کردن جست‌وجوی پوشه‌های گروه"
+                        onClick={() => setFolderSearchQuery("")}
+                        className="absolute left-2 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--vault-workspace-text-muted)] transition hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                      >
+                        <CloseIcon className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {treeNodes.length === 0 ? (
                   <AdminEmptyState
                     title="پوشه مجازی برای این گروه یافت نشد."
                     description="پس از تخصیص مجوز پوشه توسط مدیر ارشد، پوشه‌های مجاز گروه در این بخش نمایش داده می‌شوند."
                   />
+                ) : displayedTreeNodes.length === 0 ? (
+                  <AdminEmptyState title="پوشه مجازی مطابق عبارت جست‌وجو یافت نشد." />
                 ) : (
                   <ul className="min-w-0 space-y-2" aria-label="فهرست پوشه‌های مجاز گروه">
-                    {folders.map((folder) => {
+                    {displayedTreeNodes.map((folder) => {
                       const isSelected = selectedFolder?.id === folder.id;
+                      const hasChildren = folder.child_count > 0;
+                      const isCollapsed = !isFolderSearching && collapsedFolderIds.has(folder.id);
+                      const fullPath = formatFolderHierarchyPath(folder);
+                      const indentPx = computeClampedIndentPx(folder.depth, true);
+
                       return (
-                        <li key={folder.id} className="min-w-0">
-                          <button
-                            type="button"
-                            aria-pressed={isSelected}
-                            onClick={() => setSelectedFolderId(folder.id)}
-                            className={`flex w-full min-w-0 flex-col gap-2 rounded-[10px] border p-3 text-right transition vault-focus-ring ${
-                              isSelected
-                                ? "border-[var(--vault-accent-orange-start)]/60 bg-[var(--vault-surface-active-pill)]"
-                                : "border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] hover:bg-[var(--vault-surface-active-pill)]/70"
-                            }`}
-                          >
-                            <div className="flex min-w-0 items-center justify-between gap-2">
-                              <span
-                                title={folder.name}
-                                className="truncate text-[13px] font-semibold text-[var(--vault-workspace-text-primary)]"
+                        <li
+                          key={folder.id}
+                          className="min-w-0"
+                          style={{ paddingRight: `${indentPx}px` }}
+                        >
+                          <div className="flex min-w-0 items-start gap-1.5">
+                            {hasChildren && (
+                              <button
+                                type="button"
+                                aria-expanded={!isCollapsed}
+                                aria-label={isCollapsed ? "باز کردن زیرپوشه‌ها" : "بستن زیرپوشه‌ها"}
+                                onClick={() => toggleFolderCollapse(folder.id)}
+                                className="mt-2.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
                               >
-                                {folder.name}
-                              </span>
-                              <EffectivePermissionBadge permission={folder.effective_permission} />
-                            </div>
-                            <SystemTagChips
-                              tags={folder.system_tags}
-                              variant="dark"
-                              emptyText="پوشه ریشه (بدون برچسب نیاکان)"
-                            />
-                          </button>
+                                {isCollapsed ? (
+                                  <ChevronLeftIcon className="h-3 w-3" />
+                                ) : (
+                                  <ChevronDownIcon className="h-3 w-3" />
+                                )}
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => setSelectedFolderId(folder.id)}
+                              className={`flex min-w-0 flex-1 flex-col gap-2 rounded-[10px] border p-3 text-right transition vault-focus-ring ${
+                                isSelected
+                                  ? "border-[var(--vault-accent-orange-start)]/60 bg-[var(--vault-surface-active-pill)]"
+                                  : "border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] hover:bg-[var(--vault-surface-active-pill)]/70"
+                              }`}
+                            >
+                              <div className="flex min-w-0 items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  {hasChildren && !isCollapsed ? (
+                                    <FolderOpenIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-semantic-info)]" />
+                                  ) : (
+                                    <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-workspace-text-muted)]" />
+                                  )}
+                                  <span
+                                    title={fullPath}
+                                    className="truncate text-[13px] font-semibold text-[var(--vault-workspace-text-primary)]"
+                                  >
+                                    {folder.name}
+                                  </span>
+                                  {folder.depth > 0 && (
+                                    <span className="tabular-cell shrink-0 rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--vault-workspace-text-muted)]">
+                                      لایه {toPersianDigits(folder.depth + 1)}
+                                    </span>
+                                  )}
+                                </div>
+                                <EffectivePermissionBadge permission={folder.effective_permission} />
+                              </div>
+                              <SystemTagChips
+                                tags={folder.system_tags}
+                                variant="dark"
+                                emptyText="پوشه ریشه (بدون برچسب نیاکان)"
+                              />
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label="درخواست زیرپوشه"
+                              title={`درخواست زیرپوشه در ${fullPath}`}
+                              onClick={() => handleOpenRequestModal(folder.id)}
+                              className="mt-2 inline-flex shrink-0 items-center gap-1 rounded-[8px] border border-[#38BDF8]/30 bg-[var(--vault-semantic-info-tint)] px-2 py-1.5 text-[11px] font-semibold text-[var(--vault-semantic-info)] transition hover:opacity-90 vault-focus-ring"
+                            >
+                              <PlusIcon className="h-3 w-3 shrink-0" />
+                              <span>+ زیرپوشه</span>
+                            </button>
+                          </div>
                         </li>
                       );
                     })}
@@ -490,8 +628,11 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
 
                   {selectedFolder && (
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="max-w-[180px] truncate rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] px-2 py-0.5 text-[11px] font-medium text-[var(--vault-workspace-text-secondary)]">
-                        {selectedFolder.name}
+                      <span
+                        title={formatFolderHierarchyPath(selectedFolder)}
+                        className="max-w-[240px] truncate rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] px-2 py-0.5 text-[11px] font-medium text-[var(--vault-workspace-text-secondary)]"
+                      >
+                        {formatFolderHierarchyPath(selectedFolder)}
                       </span>
                       <EffectivePermissionBadge permission={selectedFolder.effective_permission} />
                     </div>
@@ -617,36 +758,50 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {requests.map((req) => (
-                    <tr key={req.id} className={ADMIN_TBODY_ROW_CLASS}>
-                      <td className={ADMIN_TD_CLASS}>
-                        <span className="font-medium text-[var(--vault-workspace-text-primary)]">
-                          {req.proposed_name}
-                        </span>
-                      </td>
-                      <td className={ADMIN_TD_CLASS}>
-                        {req.approved_name ?? (
-                          <span className="text-[var(--vault-workspace-text-muted)]">—</span>
-                        )}
-                      </td>
-                      <td className={ADMIN_TD_CLASS}>
-                        <RequestStatusBadge status={req.status} />
-                      </td>
-                      <td className={ADMIN_TD_CLASS}>
-                        <span className="text-[var(--vault-workspace-text-secondary)]">
-                          {req.decision_reason ?? "—"}
-                        </span>
-                      </td>
-                      <td className={ADMIN_TD_CLASS}>
-                        <span
-                          dir="ltr"
-                          className="tabular-cell whitespace-nowrap text-[11px] text-[var(--vault-workspace-text-secondary)]"
-                        >
-                          {formatJalaliDateTimeFromIso(req.created_at, { persianDigits: true })}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {requests.map((req) => {
+                    const parentNode = foldersById.get(req.parent_folder_id);
+                    const parentPathLabel = parentNode
+                      ? formatFolderHierarchyPath(parentNode)
+                      : req.parent_folder_id.slice(0, 8);
+                    return (
+                      <tr key={req.id} className={ADMIN_TBODY_ROW_CLASS}>
+                        <td className={ADMIN_TD_CLASS}>
+                          <div className="min-w-0 space-y-0.5">
+                            <span className="block font-medium text-[var(--vault-workspace-text-primary)]">
+                              {req.proposed_name}
+                            </span>
+                            <span
+                              title={parentPathLabel}
+                              className="block max-w-[260px] truncate text-[11px] text-[var(--vault-workspace-text-muted)]"
+                            >
+                              والد: {parentPathLabel}
+                            </span>
+                          </div>
+                        </td>
+                        <td className={ADMIN_TD_CLASS}>
+                          {req.approved_name ?? (
+                            <span className="text-[var(--vault-workspace-text-muted)]">—</span>
+                          )}
+                        </td>
+                        <td className={ADMIN_TD_CLASS}>
+                          <RequestStatusBadge status={req.status} />
+                        </td>
+                        <td className={ADMIN_TD_CLASS}>
+                          <span className="text-[var(--vault-workspace-text-secondary)]">
+                            {req.decision_reason ?? "—"}
+                          </span>
+                        </td>
+                        <td className={ADMIN_TD_CLASS}>
+                          <span
+                            dir="ltr"
+                            className="tabular-cell whitespace-nowrap text-[11px] text-[var(--vault-workspace-text-secondary)]"
+                          >
+                            {formatJalaliDateTimeFromIso(req.created_at, { persianDigits: true })}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </AdminTableShell>
             )}
@@ -871,12 +1026,24 @@ export const GroupAdminPage: React.FC<GroupAdminPageProps> = ({
               <option value="" className="bg-[#151A23] text-[#F1F5F9]">
                 انتخاب پوشه والد...
               </option>
-              {folders.map((folder) => (
+              {treeNodes.map((folder) => (
                 <option key={folder.id} value={folder.id} className="bg-[#151A23] text-[#F1F5F9]">
-                  {folder.name}
+                  {formatFolderOptionLabel(folder)}
                 </option>
               ))}
             </select>
+            {selectedModalParent && (
+              <p
+                data-testid="ga-req-parent-preview"
+                title={formatFolderHierarchyPath(selectedModalParent)}
+                className="truncate rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--vault-workspace-text-secondary)]"
+              >
+                مسیر والد انتخاب‌شده:{" "}
+                <strong className="font-semibold text-[var(--vault-workspace-text-primary)]">
+                  {formatFolderHierarchyPath(selectedModalParent)}
+                </strong>
+              </p>
+            )}
           </div>
 
           <div className="space-y-1.5">
