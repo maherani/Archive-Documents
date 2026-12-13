@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiClientError,
   type ArchiveApiClient,
+  type AuthStatusResponse,
+  type LoginResponse,
   type MeResponse,
 } from "../api/client";
 import App from "../App";
@@ -39,9 +41,27 @@ const SAMPLE_ME: MeResponse = {
   administered_group_ids: [],
 };
 
+const SAMPLE_LOGIN_RESPONSE: LoginResponse = {
+  access_token: "avs_test_session_token_abcdefghijklmnopqrstuvwxyz",
+  token_type: "bearer",
+  expires_at: "2026-12-14T12:00:00Z",
+  must_change_password: false,
+  me: SAMPLE_ME,
+};
+
+const SAMPLE_AUTH_STATUS: AuthStatusResponse = {
+  auth_method: "local_session",
+  must_change_password: false,
+  session_expires_at: "2026-12-14T12:00:00Z",
+  me: SAMPLE_ME,
+};
+
 function makeMockClient(overrides?: Partial<ArchiveApiClient>): ArchiveApiClient {
   const base = {
     getMe: vi.fn().mockResolvedValue(SAMPLE_ME),
+    login: vi.fn().mockResolvedValue(SAMPLE_LOGIN_RESPONSE),
+    getAuthStatus: vi.fn().mockResolvedValue(SAMPLE_AUTH_STATUS),
+    logout: vi.fn().mockResolvedValue(undefined),
     listFolders: vi.fn().mockResolvedValue({
       items: [],
       pagination: { page: 1, page_size: 20, total_items: 0, total_pages: 0 },
@@ -80,7 +100,7 @@ afterEach(() => {
 });
 
 describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
-  it("US1: renders full-viewport Persian RTL dark Login Page without v0.1.0 light header and zero prohibited links", () => {
+  it("US1: renders full-viewport Persian RTL dark Username & Password Login Page without header and zero prohibited links", () => {
     const client = makeMockClient();
     const { container } = render(<App apiClient={client} />);
 
@@ -90,19 +110,25 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
     expect(rootWrapper).toHaveAttribute("lang", "fa");
     expect(rootWrapper).toHaveClass("bg-[var(--vault-bg-canvas)]");
 
-    // FR-009: v0.1.0 light-mode top application header must be completely absent
+    // Top application header must be completely absent
     expect(container.querySelector("header")).toBeNull();
     expect(screen.queryByText("سامانه آرشیو اسناد")).not.toBeInTheDocument();
 
-    // Locked Persian heading, single masked token input, Remember-Me checkbox, submit button, 3D logo slot
+    // Locked Persian heading, exclusive username + masked password inputs (Q1 = A), Remember-Me, submit CTA, 3D logo slot
     expect(
       screen.getByRole("heading", { name: "ورود به سامانه بایگانی اسناد سازمانی" }),
     ).toBeInTheDocument();
 
-    const tokenInput = screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)");
-    expect(tokenInput).toHaveAttribute("type", "password");
-    expect(tokenInput).toHaveAttribute("autocomplete", "off");
-    expect(container.querySelectorAll("input:not([type='checkbox'])")).toHaveLength(1);
+    const usernameInput = screen.getByLabelText("نام کاربری");
+    expect(usernameInput).toHaveAttribute("type", "text");
+    expect(usernameInput).toHaveAttribute("autocomplete", "username");
+
+    const passwordInput = screen.getByLabelText("رمز عبور");
+    expect(passwordInput).toHaveAttribute("type", "password");
+    expect(passwordInput).toHaveAttribute("autocomplete", "current-password");
+
+    expect(container.querySelectorAll("input:not([type='checkbox'])")).toHaveLength(2);
+    expect(screen.queryByLabelText(/توکن نشست/)).not.toBeInTheDocument();
 
     const rememberCheckbox = screen.getByRole("checkbox", { name: "مرا به خاطر بسپار" });
     expect(rememberCheckbox).not.toBeChecked();
@@ -110,25 +136,24 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
     expect(screen.getByRole("button", { name: "ورود به سامانه" })).toBeInTheDocument();
     expect(screen.getByTestId("brand-logo-slot")).toBeInTheDocument();
 
-    // FR-007 & SC-002: Zero links and zero device-login or password-recovery prompts
+    // Zero links and zero password-recovery/registration prompts
     expect(container.querySelectorAll("a")).toHaveLength(0);
     expect(screen.queryByText(/فراموشی/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/بازیابی/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/دستگاه/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ثبت‌نام/i)).not.toBeInTheDocument();
 
-    // Unauthenticated idle render with no stored token must not call getMe() on mount
+    // Unauthenticated idle render with no stored token must not call login/getMe on mount
+    expect(client.login).not.toHaveBeenCalled();
     expect(client.getMe).not.toHaveBeenCalled();
   });
 
-  it("US1: authenticates via v0.1.0 GET /api/v1/me on single submit and enters the existing light workspace", async () => {
+  it("US1: authenticates via POST /api/v1/auth/login on single submit and enters the dark workspace", async () => {
     const user = userEvent.setup();
     const client = makeMockClient();
     const { container } = render(<App apiClient={client} />);
 
-    await user.type(
-      screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)"),
-      "valid-oidc-token-123",
-    );
+    await user.type(screen.getByLabelText("نام کاربری"), "archive_user");
+    await user.type(screen.getByLabelText("رمز عبور"), "V@ult-Pass-2026!");
     await user.click(screen.getByRole("button", { name: "ورود به سامانه" }));
 
     expect(await screen.findByText("کاربر مجاز بایگانی")).toBeInTheDocument();
@@ -137,28 +162,32 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
     expect(
       screen.queryByRole("heading", { name: "ورود به سامانه بایگانی اسناد سازمانی" }),
     ).not.toBeInTheDocument();
-    expect(client.getMe).toHaveBeenCalledTimes(1);
+    expect(client.login).toHaveBeenCalledWith({
+      username: "archive_user",
+      password: "V@ult-Pass-2026!",
+      remember_me: false,
+    });
   });
 
-  it("US2: toggles masked/plain token visibility via left-side button with accessible Persian labels", async () => {
+  it("US2: toggles masked/plain password visibility via left-side button with accessible Persian labels", async () => {
     const user = userEvent.setup();
     const client = makeMockClient();
     render(<App apiClient={client} />);
 
-    const tokenInput = screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)");
-    expect(tokenInput).toHaveAttribute("type", "password");
+    const passwordInput = screen.getByLabelText("رمز عبور");
+    expect(passwordInput).toHaveAttribute("type", "password");
 
-    const toggleButton = screen.getByRole("button", { name: "نمایش توکن نشست" });
+    const toggleButton = screen.getByRole("button", { name: "نمایش رمز عبور" });
     expect(toggleButton).toHaveAttribute("aria-pressed", "false");
 
     await user.click(toggleButton);
-    expect(tokenInput).toHaveAttribute("type", "text");
-    const hideButton = screen.getByRole("button", { name: "مخفی کردن توکن نشست" });
+    expect(passwordInput).toHaveAttribute("type", "text");
+    const hideButton = screen.getByRole("button", { name: "مخفی کردن رمز عبور" });
     expect(hideButton).toHaveAttribute("aria-pressed", "true");
 
     await user.click(hideButton);
-    expect(tokenInput).toHaveAttribute("type", "password");
-    expect(screen.getByRole("button", { name: "نمایش توکن نشست" })).toHaveAttribute(
+    expect(passwordInput).toHaveAttribute("type", "password");
+    expect(screen.getByRole("button", { name: "نمایش رمز عبور" })).toHaveAttribute(
       "aria-pressed",
       "false",
     );
@@ -171,91 +200,101 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
 
     // 1. Completely empty submit
     await user.click(screen.getByRole("button", { name: "ورود به سامانه" }));
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("لطفاً توکن نشست سازمانی را وارد کنید.");
-    expect(client.getMe).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("لطفاً نام کاربری را وارد کنید.");
+    expect(client.login).not.toHaveBeenCalled();
 
-    // 2. Typing clears error, then whitespace-only submit triggers validation again
-    const tokenInput = screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)");
-    await user.type(tokenInput, "   \t  ");
+    // 2. Typing clears error; valid username + whitespace-only password is blocked client-side
+    await user.type(screen.getByLabelText("نام کاربری"), "archive_user");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("رمز عبور"), "   \t  ");
 
     await user.click(screen.getByRole("button", { name: "ورود به سامانه" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("لطفاً توکن نشست سازمانی را وارد کنید.");
-    expect(client.getMe).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("لطفاً رمز عبور را وارد کنید.");
+    expect(client.login).not.toHaveBeenCalled();
   });
 
   it("US2: shows loading state and disables form controls during manual verification to block duplicate submits", async () => {
     const user = userEvent.setup();
-    const deferred = createDeferred<MeResponse>();
+    const deferred = createDeferred<LoginResponse>();
     const client = makeMockClient({
-      getMe: vi.fn().mockReturnValue(deferred.promise),
+      login: vi.fn().mockReturnValue(deferred.promise),
     });
 
     render(<App apiClient={client} />);
 
-    const tokenInput = screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)");
-    await user.type(tokenInput, "pending-token-abc");
+    const usernameInput = screen.getByLabelText("نام کاربری");
+    const passwordInput = screen.getByLabelText("رمز عبور");
+    await user.type(usernameInput, "archive_user");
+    await user.type(passwordInput, "V@ult-Pass-2026!");
     await user.click(screen.getByRole("button", { name: "ورود به سامانه" }));
 
     const loadingButton = screen.getByRole("button", { name: "در حال بررسی هویت نشست..." });
     expect(loadingButton).toBeDisabled();
     expect(loadingButton).toHaveAttribute("aria-busy", "true");
-    expect(tokenInput).toBeDisabled();
+    expect(usernameInput).toBeDisabled();
+    expect(passwordInput).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "مرا به خاطر بسپار" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "نمایش توکن نشست" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "نمایش رمز عبور" })).toBeDisabled();
 
-    // Attempting duplicate clicks while loading must not fire a second getMe() call
+    // Attempting duplicate clicks while loading must not fire a second login() call
     await user.click(loadingButton);
-    expect(client.getMe).toHaveBeenCalledTimes(1);
+    expect(client.login).toHaveBeenCalledTimes(1);
 
     // Token must NOT be persisted until verification resolves
     expect(window.sessionStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBeNull();
 
-    deferred.resolve(SAMPLE_ME);
+    deferred.resolve(SAMPLE_LOGIN_RESPONSE);
     expect(await screen.findByText("کاربر مجاز بایگانی")).toBeInTheDocument();
   });
 
   it("US2: locks LoginPage in loading/disabled state immediately on mount while verifying a stored token", async () => {
-    window.sessionStorage.setItem(ARCHIVE_TOKEN_STORAGE_KEY, "saved-session-token");
-    const deferred = createDeferred<MeResponse>();
+    window.sessionStorage.setItem(
+      ARCHIVE_TOKEN_STORAGE_KEY,
+      "avs_saved_session_token_1234567890abcdef",
+    );
+    const deferred = createDeferred<AuthStatusResponse>();
     const client = makeMockClient({
-      getMe: vi.fn().mockReturnValue(deferred.promise),
+      getAuthStatus: vi.fn().mockReturnValue(deferred.promise),
     });
 
     const { container } = render(<App apiClient={client} />);
 
-    // FR-009 & FR-011: No v0.1.0 header flash; LoginPage is immediately locked in Loading state
+    // No workspace header flash; LoginPage is immediately locked in Loading state
     expect(container.querySelector("header")).toBeNull();
     const loadingButton = screen.getByRole("button", { name: "در حال بررسی هویت نشست..." });
     expect(loadingButton).toBeDisabled();
-    expect(screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)")).toBeDisabled();
+    expect(screen.getByLabelText("نام کاربری")).toBeDisabled();
+    expect(screen.getByLabelText("رمز عبور")).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "مرا به خاطر بسپار" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "نمایش توکن نشست" })).toBeDisabled();
-    expect(client.getMe).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "نمایش رمز عبور" })).toBeDisabled();
+    expect(client.getAuthStatus).toHaveBeenCalledTimes(1);
 
-    deferred.resolve(SAMPLE_ME);
+    deferred.resolve(SAMPLE_AUTH_STATUS);
     expect(await screen.findByText("کاربر مجاز بایگانی")).toBeInTheDocument();
     expect(container.querySelector("header")).not.toBeNull();
   });
 
-  it("US2: renders Persian 401/network error alert without leaking token and clears both storage tiers on 401", async () => {
+  it("US2: renders Persian 401/network error alert without leaking credentials and clears both storage tiers on 401", async () => {
     const user = userEvent.setup();
-    window.sessionStorage.setItem(ARCHIVE_TOKEN_STORAGE_KEY, "stale-session-token");
-    window.localStorage.setItem(ARCHIVE_TOKEN_STORAGE_KEY, "stale-local-token");
+    window.sessionStorage.setItem(
+      ARCHIVE_TOKEN_STORAGE_KEY,
+      "avs_stale_session_token_1234567890abcdef",
+    );
+    window.localStorage.setItem(
+      ARCHIVE_TOKEN_STORAGE_KEY,
+      "avs_stale_local_token_1234567890abcdef",
+    );
 
     const client = makeMockClient({
-      getMe: vi
-        .fn()
-        .mockRejectedValueOnce(
-          new ApiClientError({
-            status: 401,
-            code: "UNAUTHORIZED",
-            message: "Expired token",
-          }),
-        )
-        .mockRejectedValueOnce(new Error("Network down")),
+      getAuthStatus: vi.fn().mockRejectedValueOnce(
+        new ApiClientError({
+          status: 401,
+          code: "UNAUTHORIZED",
+          message: "Expired session",
+        }),
+      ),
+      login: vi.fn().mockRejectedValueOnce(new Error("Network down")),
     });
 
     render(<App apiClient={client} />);
@@ -263,23 +302,23 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
     // 1. Initial mount verification fails with 401 -> clears BOTH storages and displays Persian alert
     const mountAlert = await screen.findByRole("alert");
     expect(mountAlert).toHaveTextContent(
-      "احراز هویت نامعتبر یا منقضی است. لطفاً توکن نشست معتبر ارائه دهید.",
+      "احراز هویت نامعتبر یا منقضی است. لطفاً مجدداً وارد شوید.",
     );
-    expect(mountAlert.textContent).not.toContain("stale-session-token");
+    expect(mountAlert.textContent).not.toContain("avs_stale_session_token");
     expect(window.sessionStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBeNull();
-    expect(client.getMe).toHaveBeenCalledTimes(1);
+    expect(client.getAuthStatus).toHaveBeenCalledTimes(1);
 
-    // 2. Typing clears server error, and network failure renders safe fallback Persian error without leaking input
-    const secretAttempt = "super-secret-jwt-value-xyz";
-    const tokenInput = screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)");
-    await user.type(tokenInput, secretAttempt);
+    // 2. Typing clears server error, and network failure renders safe fallback Persian error without leaking password
+    const secretPasswordAttempt = "Super-Secret-Password-XYZ-2026!";
+    await user.type(screen.getByLabelText("نام کاربری"), "archive_user");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("رمز عبور"), secretPasswordAttempt);
 
     await user.click(screen.getByRole("button", { name: "ورود به سامانه" }));
     const networkAlert = await screen.findByRole("alert");
     expect(networkAlert).toHaveTextContent("خطا در برقراری نشست احراز هویت.");
-    expect(networkAlert.textContent).not.toContain(secretAttempt);
+    expect(networkAlert.textContent).not.toContain(secretPasswordAttempt);
     expect(window.sessionStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBeNull();
   });
@@ -315,45 +354,54 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
     const user = userEvent.setup();
 
     // 1. Unchecked Remember-Me -> sessionStorage only, clears any stale localStorage
-    window.localStorage.setItem(ARCHIVE_TOKEN_STORAGE_KEY, "old-local-token");
-    const client1 = makeMockClient();
+    const sessionOnlyToken = "avs_session_only_token_1234567890abcdef";
+    window.localStorage.setItem(ARCHIVE_TOKEN_STORAGE_KEY, "avs_old_local_token_1234567890abcdef");
+    const client1 = makeMockClient({
+      login: vi.fn().mockResolvedValue({
+        ...SAMPLE_LOGIN_RESPONSE,
+        access_token: sessionOnlyToken,
+      }),
+    });
     const firstRender = render(<App apiClient={client1} />);
-    // Initial mount saw old-local-token and auto-logged in; sign out first to test fresh login
     expect(await screen.findByText("کاربر مجاز بایگانی")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "خروج" }));
+    expect(
+      await screen.findByRole("heading", { name: "ورود به سامانه بایگانی اسناد سازمانی" }),
+    ).toBeInTheDocument();
 
-    // Seed stale local token before unchecked login
     window.localStorage.setItem(ARCHIVE_TOKEN_STORAGE_KEY, "stale-local-token");
-    await user.type(
-      screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)"),
-      "session-only-token",
-    );
+    await user.type(screen.getByLabelText("نام کاربری"), "archive_user");
+    await user.type(screen.getByLabelText("رمز عبور"), "V@ult-Pass-2026!");
     await user.click(screen.getByRole("button", { name: "ورود به سامانه" }));
     expect(await screen.findByText("کاربر مجاز بایگانی")).toBeInTheDocument();
-    expect(window.sessionStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBe("session-only-token");
+    expect(window.sessionStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBe(sessionOnlyToken);
     expect(window.localStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBeNull();
     firstRender.unmount();
 
-    // 2. Startup reload restores session from sessionStorage
+    // 2. Startup reload restores avs_ session from sessionStorage via getAuthStatus
     const reloadSessionClient = makeMockClient();
     const secondRender = render(<App apiClient={reloadSessionClient} />);
     expect(await screen.findByText("کاربر مجاز بایگانی")).toBeInTheDocument();
-    expect(reloadSessionClient.getMe).toHaveBeenCalledTimes(1);
+    expect(reloadSessionClient.getAuthStatus).toHaveBeenCalledTimes(1);
     secondRender.unmount();
 
     // 3. Checked Remember-Me -> localStorage only, clears any stale sessionStorage
+    const persistentToken = "avs_persistent_local_token_1234567890abcdef";
     window.sessionStorage.clear();
     window.localStorage.clear();
-    const client2 = makeMockClient();
+    const client2 = makeMockClient({
+      login: vi.fn().mockResolvedValue({
+        ...SAMPLE_LOGIN_RESPONSE,
+        access_token: persistentToken,
+      }),
+    });
     const thirdRender = render(<App apiClient={client2} />);
-    await user.type(
-      screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)"),
-      "persistent-local-token",
-    );
+    await user.type(screen.getByLabelText("نام کاربری"), "archive_user");
+    await user.type(screen.getByLabelText("رمز عبور"), "V@ult-Pass-2026!");
     await user.click(screen.getByRole("checkbox", { name: "مرا به خاطر بسپار" }));
     await user.click(screen.getByRole("button", { name: "ورود به سامانه" }));
     expect(await screen.findByText("کاربر مجاز بایگانی")).toBeInTheDocument();
-    expect(window.localStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBe("persistent-local-token");
+    expect(window.localStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBe(persistentToken);
     expect(window.sessionStorage.getItem(ARCHIVE_TOKEN_STORAGE_KEY)).toBeNull();
     thirdRender.unmount();
 
@@ -361,7 +409,7 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
     const reloadLocalClient = makeMockClient();
     render(<App apiClient={reloadLocalClient} />);
     expect(await screen.findByText("کاربر مجاز بایگانی")).toBeInTheDocument();
-    expect(reloadLocalClient.getMe).toHaveBeenCalledTimes(1);
+    expect(reloadLocalClient.getAuthStatus).toHaveBeenCalledTimes(1);
   });
 
   it("US3: degrades gracefully to RAM memory fallback when browser storage throws SecurityError", async () => {
@@ -385,23 +433,27 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
     expect(readStoredToken()).toEqual({ token: "", persistence: "none" });
 
     // Full App login flow under blocked browser storage must succeed without crashing
-    const client = makeMockClient();
+    const ramToken = "avs_in_memory_valid_token_1234567890abcdef";
+    const client = makeMockClient({
+      login: vi.fn().mockResolvedValue({
+        ...SAMPLE_LOGIN_RESPONSE,
+        access_token: ramToken,
+      }),
+    });
     render(<App apiClient={client} />);
-    await user.type(
-      screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)"),
-      "in-memory-valid-token",
-    );
+    await user.type(screen.getByLabelText("نام کاربری"), "archive_user");
+    await user.type(screen.getByLabelText("رمز عبور"), "V@ult-Pass-2026!");
     await user.click(screen.getByRole("button", { name: "ورود به سامانه" }));
 
     expect(await screen.findByText("کاربر مجاز بایگانی")).toBeInTheDocument();
-    expect(readStoredToken()).toEqual({ token: "in-memory-valid-token", persistence: "none" });
+    expect(readStoredToken()).toEqual({ token: ramToken, persistence: "none" });
 
     // Sign-out clears RAM fallback cleanly
     await user.click(screen.getByRole("button", { name: "خروج" }));
-    expect(readStoredToken()).toEqual({ token: "", persistence: "none" });
     expect(
-      screen.getByRole("heading", { name: "ورود به سامانه بایگانی اسناد سازمانی" }),
+      await screen.findByRole("heading", { name: "ورود به سامانه بایگانی اسناد سازمانی" }),
     ).toBeInTheDocument();
+    expect(readStoredToken()).toEqual({ token: "", persistence: "none" });
   });
 
   it("US3: supports single-point BrandLogoSlot swapping and responsive overflow-safe layout classes", () => {
@@ -432,13 +484,16 @@ describe("Slice 1 — Login Page (002-vault-ui-redesign)", () => {
     expect(screen.getByTestId("custom-brand-mark")).toBeInTheDocument();
     cleanup();
 
-    // 4. Responsive overflow containment classes on LoginPage container & token input
+    // 4. Responsive overflow containment classes on LoginPage container & credential inputs
     const client = makeMockClient();
     const { container } = render(<App apiClient={client} />);
     const mainEl = container.querySelector("main");
     expect(mainEl).toHaveClass("overflow-x-hidden", "overflow-y-auto");
 
-    const tokenInput = screen.getByLabelText("توکن نشست سازمانی (OIDC / JWT)");
-    expect(tokenInput).toHaveClass("w-full", "min-w-0", "pl-12", "pr-4");
+    const usernameInput = screen.getByLabelText("نام کاربری");
+    expect(usernameInput).toHaveClass("w-full", "min-w-0");
+
+    const passwordInput = screen.getByLabelText("رمز عبور");
+    expect(passwordInput).toHaveClass("w-full", "min-w-0", "pl-12", "pr-4");
   });
 });

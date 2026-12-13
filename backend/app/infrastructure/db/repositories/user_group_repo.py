@@ -58,6 +58,15 @@ class UserRepository:
         stmt = select(UserORM).where(UserORM.username == username)
         return (await session.execute(stmt)).scalar_one_or_none()
 
+    async def get_by_username_ci(self, session: AsyncSession, username: str) -> UserORM | None:
+        canonical = username.strip().lower()
+        stmt = select(UserORM).where(func.lower(UserORM.username) == canonical)
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    async def get_by_id_for_update(self, session: AsyncSession, user_id: UUID) -> UserORM | None:
+        stmt = select(UserORM).where(UserORM.id == user_id).with_for_update()
+        return (await session.execute(stmt)).scalar_one_or_none()
+
     async def get_by_email(self, session: AsyncSession, email: str) -> UserORM | None:
         stmt = select(UserORM).where(UserORM.email == email)
         return (await session.execute(stmt)).scalar_one_or_none()

@@ -7,8 +7,10 @@ from fastapi import APIRouter
 from app.api.v1 import (
     admin_document_lifecycle,
     admin_groups,
+    admin_user_password,
     admin_users,
     audit_logs,
+    auth,
     documents,
     folder_requests,
     folders,
@@ -21,7 +23,9 @@ from app.api.v1 import (
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health.router)
 api_v1_router.include_router(identity.router)
+api_v1_router.include_router(auth.router)
 api_v1_router.include_router(admin_users.router)
+api_v1_router.include_router(admin_user_password.router)
 api_v1_router.include_router(admin_groups.router)
 api_v1_router.include_router(group_admin.router)
 api_v1_router.include_router(folders.router)

@@ -31,6 +31,7 @@ from app.domain.models import (
 )
 from app.domain.normalization import normalize_fa
 from app.infrastructure.db.orm_models import GroupMembershipORM, GroupORM, UserORM
+from app.infrastructure.db.repositories.auth_session_repo import AuthSessionRepository
 from app.infrastructure.db.repositories.user_group_repo import (
     ActorGroupMembershipRow,
     GroupMemberRow,
@@ -63,11 +64,13 @@ class UserGroupService:
         authz_service: AuthorizationService,
         user_repo: UserRepository | None = None,
         group_repo: GroupRepository | None = None,
+        session_repo: AuthSessionRepository | None = None,
     ) -> None:
         self._audit = audit_service
         self._authz = authz_service
         self._users = user_repo or UserRepository()
         self._groups = group_repo or GroupRepository()
+        self._sessions = session_repo or AuthSessionRepository()
 
     # ------------------------------------------------------------------
     # Current Authenticated Actor (/api/v1/me)
@@ -175,7 +178,7 @@ class UserGroupService:
 
         if await self._users.get_by_external_subject(session, cleaned_sub) is not None:
             raise _conflict("CONFLICT", "A user with this external_subject already exists.")
-        if await self._users.get_by_username(session, cleaned_username) is not None:
+        if await self._users.get_by_username_ci(session, cleaned_username) is not None:
             raise _conflict("CONFLICT", "A user with this username already exists.")
         if cleaned_email is not None and await self._users.get_by_email(session, cleaned_email):
             raise _conflict("CONFLICT", "A user with this email already exists.")
@@ -249,15 +252,24 @@ class UserGroupService:
                 user.email = cleaned_email
                 changed_fields.append("email")
 
+        now = datetime.now(tz=UTC)
+        revoked_count: int | None = None
         if is_active is not None:
             user.is_active = is_active
             changed_fields.append("is_active")
+            if is_active is False:
+                revoked_count = await self._sessions.revoke_all_for_user(
+                    session,
+                    user_id=user.id,
+                    now=now,
+                    reason="USER_DEACTIVATED",
+                )
 
         if is_super_admin is not None:
             user.is_super_admin = is_super_admin
             changed_fields.append("is_super_admin")
 
-        user.updated_at = datetime.now(tz=UTC)
+        user.updated_at = now
         await session.flush()
 
         await self._audit.record_in_transaction(
@@ -268,7 +280,10 @@ class UserGroupService:
             reason_code="OK",
             target_type=AuditTargetType.USER,
             target_id=user.id,
-            safe_details=AuditSafeDetails(changed_fields=changed_fields),
+            safe_details=AuditSafeDetails(
+                changed_fields=changed_fields,
+                sessions_revoked_count=revoked_count,
+            ),
         )
         await session.commit()
         await session.refresh(user)

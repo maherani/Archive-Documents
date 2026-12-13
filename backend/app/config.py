@@ -76,6 +76,60 @@ class Settings(BaseSettings):
         default="System Administrator",
         alias="BOOTSTRAP_SUPER_ADMIN_DISPLAY_NAME",
     )
+    bootstrap_super_admin_password: str = Field(
+        default="",
+        alias="BOOTSTRAP_SUPER_ADMIN_PASSWORD",
+    )
+
+    # --- Local Username/Password Authentication & Session Policies (Slice 8) ---
+    auth_lockout_max_attempts: int = Field(
+        default=5,
+        ge=1,
+        le=50,
+        alias="AUTH_LOCKOUT_MAX_ATTEMPTS",
+    )
+    auth_lockout_duration_minutes: int = Field(
+        default=15,
+        ge=1,
+        le=1440,
+        alias="AUTH_LOCKOUT_DURATION_MINUTES",
+    )
+    auth_session_idle_ttl_minutes: int = Field(
+        default=480,
+        ge=5,
+        le=43200,
+        alias="AUTH_SESSION_IDLE_TTL_MINUTES",
+    )
+    auth_session_absolute_ttl_hours: int = Field(
+        default=24,
+        ge=1,
+        le=720,
+        alias="AUTH_SESSION_ABSOLUTE_TTL_HOURS",
+    )
+    auth_session_remember_ttl_hours: int = Field(
+        default=168,
+        ge=1,
+        le=2160,
+        alias="AUTH_SESSION_REMEMBER_TTL_HOURS",
+    )
+    auth_rate_limit_window_seconds: int = Field(
+        default=60,
+        ge=1,
+        le=3600,
+        alias="AUTH_RATE_LIMIT_WINDOW_SECONDS",
+    )
+    auth_rate_limit_ip_max_requests: int = Field(
+        default=20,
+        ge=1,
+        le=1000,
+        alias="AUTH_RATE_LIMIT_IP_MAX_REQUESTS",
+    )
+    auth_rate_limit_username_max_requests: int = Field(
+        default=10,
+        ge=1,
+        le=1000,
+        alias="AUTH_RATE_LIMIT_USERNAME_MAX_REQUESTS",
+    )
 
     # --- Isolated Archival File Storage ---
     storage_backend: StorageBackendKind = Field(

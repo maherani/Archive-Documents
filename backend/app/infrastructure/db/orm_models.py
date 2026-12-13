@@ -60,11 +60,18 @@ class Base(DeclarativeBase):
 
 
 # ---------------------------------------------------------------------------
-# 3.1 users (10 fields)
+# 3.1 users (15 fields)
 # ---------------------------------------------------------------------------
 class UserORM(Base):
     __tablename__ = "users"
-    __table_args__ = (Index("idx_users_active", "is_active"),)
+    __table_args__ = (
+        Index("idx_users_active", "is_active"),
+        Index("uq_users_username_lower", func.lower(text("username")), unique=True),
+        CheckConstraint(
+            "failed_login_attempts >= 0",
+            name="failed_login_attempts_non_negative",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     external_subject: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
@@ -76,12 +83,71 @@ class UserORM(Base):
         Boolean, nullable=False, server_default=text("false")
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    password_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
+    failed_login_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+# ---------------------------------------------------------------------------
+# 3.1b auth_sessions (9 fields)
+# ---------------------------------------------------------------------------
+class AuthSessionORM(Base):
+    __tablename__ = "auth_sessions"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_auth_sessions_token_hash"),
+        CheckConstraint(
+            "expires_at >= created_at AND idle_expires_at >= created_at",
+            name="expiry_valid",
+        ),
+        CheckConstraint(
+            "(revoked_at IS NULL AND revoke_reason IS NULL) "
+            "OR (revoked_at IS NOT NULL AND revoke_reason IS NOT NULL)",
+            name="revoke_consistent",
+        ),
+        Index(
+            "idx_auth_sessions_user_active",
+            "user_id",
+            "expires_at",
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("idx_auth_sessions_expires_at", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    idle_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
+    revoke_reason: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
 
 
 # ---------------------------------------------------------------------------

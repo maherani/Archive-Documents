@@ -618,3 +618,21 @@ export const RestoreIcon: React.FC<WorkspaceIconProps> = ({ className = "h-4 w-4
     <path d="M12 8.25V12l2.75 1.75" />
   </svg>
 );
+
+export const KeyIcon: React.FC<WorkspaceIconProps> = ({ className = "h-4 w-4" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    <circle cx="8" cy="14.5" r="4" />
+    <path d="m11.1 11.4 8.4-8.4" />
+    <path d="m17 5.5 2.5 2.5" />
+    <path d="m14.5 8 2 2" />
+  </svg>
+);

@@ -8,26 +8,30 @@ import {
   LoadingSpinnerIcon,
   LoginRtlIcon,
 } from "../components/LoginIcons";
+import { validateLoginCredentials } from "../utils/authPassword";
 
 export interface LoginPageProps {
-  /** Invoked only with a non-empty trimmed Bearer token when not loading. */
-  onSubmit: (token: string, rememberMe: boolean) => Promise<void> | void;
-  /** True during manual verification or initial saved-session check on mount. */
+  /** Invoked only with validated credentials (`username` trimmed, `password` verbatim) when not loading. */
+  onSubmit: (
+    username: string,
+    password: string,
+    rememberMe: boolean,
+  ) => Promise<void> | void;
+  /** True during credential verification or initial saved-session check on mount. */
   loading: boolean;
   /** Server/network Persian authentication error message from App. */
   authError: string | null;
-  /** Optional callback invoked when the user edits the token input to clear stale server errors. */
+  /** Optional callback invoked when the user edits an input to clear stale server errors. */
   onClearAuthError?: () => void;
 }
 
-const EMPTY_TOKEN_ERROR_MESSAGE = "لطفاً توکن نشست سازمانی را وارد کنید.";
-
 /**
- * Full-viewport, 100% Persian RTL deep-dark Login Page (Slice 1 of `002-vault-ui-redesign`).
+ * Full-viewport, 100% Persian RTL deep-dark Login Page (Slice 8, Q1 = A).
  *
- * Implements locked visual frames `13:27` (Desktop), `13:57` (Mobile), `13:87`,
- * `13:116` (Error), and `13:144` (Loading), paired with the independent top-edge
- * `BrandLogoSlot` (`13:21`) and strictly zero secondary links (`FR-007`).
+ * Renders the exclusive Username & Password authentication form consuming strictly the
+ * 36 locked `Vault Dark Tokens`, preserving `.vault-canvas-aura`, `.vault-login-card`,
+ * `.vault-logo-glow`, `BrandLogoSlot`, Remember-Me persistence control, sole glowing orange
+ * submit CTA, and strictly zero secondary links or token-paste fields.
  */
 export const LoginPage: React.FC<LoginPageProps> = ({
   onSubmit,
@@ -35,15 +39,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   authError,
   onClearAuthError,
 }) => {
-  const [tokenInput, setTokenInput] = useState("");
-  const [showToken, setShowToken] = useState(false);
+  const [usernameInput, setUsernameInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const activeError = validationError ?? authError;
 
-  const handleTokenChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setTokenInput(event.target.value);
+  const clearErrors = () => {
     if (validationError) {
       setValidationError(null);
     }
@@ -52,21 +56,35 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }
   };
 
+  const handleUsernameChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setUsernameInput(event.target.value);
+    clearErrors();
+  };
+
+  const handlePasswordChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setPasswordInput(event.target.value);
+    clearErrors();
+  };
+
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (loading) {
       return;
     }
 
-    const cleanedToken = tokenInput.trim();
-    if (!cleanedToken) {
-      setValidationError(EMPTY_TOKEN_ERROR_MESSAGE);
+    const validated = validateLoginCredentials(usernameInput, passwordInput);
+    if (!validated.ok) {
+      setValidationError(validated.error);
       return;
     }
 
     setValidationError(null);
-    void onSubmit(cleanedToken, rememberMe);
+    void onSubmit(validated.username, validated.password, rememberMe);
   };
+
+  const inputBorderClass = activeError
+    ? "border-[1.25px] border-[var(--vault-error-border)]"
+    : "border border-[var(--vault-border-input)]";
 
   return (
     <main
@@ -109,45 +127,68 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             aria-busy={loading}
             className="mt-5 flex flex-col gap-4 sm:mt-6 sm:gap-[18px]"
           >
-            {/* Single masked Bearer session token input matching v0.1.0 auth contract (FR-005) */}
+            {/* Username input */}
             <div className="flex flex-col gap-2">
               <label
-                htmlFor="enterprise-session-token"
+                htmlFor="login-username"
                 className="block text-right text-[13px] font-medium leading-[20px] text-[var(--vault-text-secondary)]"
               >
-                توکن نشست سازمانی (OIDC / JWT)
+                نام کاربری
+              </label>
+
+              <input
+                id="login-username"
+                name="username"
+                type="text"
+                dir="ltr"
+                value={usernameInput}
+                onChange={handleUsernameChange}
+                disabled={loading}
+                autoComplete="username"
+                spellCheck={false}
+                aria-invalid={Boolean(activeError)}
+                aria-describedby={activeError ? "login-error-alert" : undefined}
+                placeholder="نام کاربری خود را وارد کنید..."
+                className={`h-12 w-full min-w-0 rounded-[var(--vault-radius-input)] bg-[var(--vault-surface-input)] px-4 text-left text-[15px] font-normal leading-[22px] text-[var(--vault-text-primary)] transition-colors placeholder:text-right placeholder:text-[13px] placeholder:font-normal placeholder:leading-[22px] placeholder:text-[var(--vault-text-muted)] focus:border-[var(--vault-accent-orange-start)] focus:outline-none focus:ring-2 focus:ring-[#F26513]/25 disabled:cursor-not-allowed disabled:opacity-60 ${inputBorderClass}`}
+              />
+            </div>
+
+            {/* Masked password input with left-side RTL visibility toggle */}
+            <div className="flex flex-col gap-2">
+              <label
+                htmlFor="login-password"
+                className="block text-right text-[13px] font-medium leading-[20px] text-[var(--vault-text-secondary)]"
+              >
+                رمز عبور
               </label>
 
               <div className="relative w-full">
                 <input
-                  id="enterprise-session-token"
-                  name="enterpriseSessionToken"
-                  type={showToken ? "text" : "password"}
-                  value={tokenInput}
-                  onChange={handleTokenChange}
+                  id="login-password"
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  dir="ltr"
+                  value={passwordInput}
+                  onChange={handlePasswordChange}
                   disabled={loading}
-                  autoComplete="off"
+                  autoComplete="current-password"
                   spellCheck={false}
                   aria-invalid={Boolean(activeError)}
                   aria-describedby={activeError ? "login-error-alert" : undefined}
-                  placeholder="توکن نشست سازمانی خود را وارد کنید..."
-                  className={`h-12 w-full min-w-0 rounded-[var(--vault-radius-input)] bg-[var(--vault-surface-input)] pl-12 pr-4 text-right text-[15px] font-normal leading-[22px] text-[var(--vault-text-primary)] transition-colors placeholder:text-right placeholder:text-[13px] placeholder:font-normal placeholder:leading-[22px] placeholder:text-[var(--vault-text-muted)] focus:border-[var(--vault-accent-orange-start)] focus:outline-none focus:ring-2 focus:ring-[#F26513]/25 disabled:cursor-not-allowed disabled:opacity-60 ${
-                    activeError
-                      ? "border-[1.25px] border-[var(--vault-error-border)]"
-                      : "border border-[var(--vault-border-input)]"
-                  }`}
+                  placeholder="رمز عبور خود را وارد کنید..."
+                  className={`h-12 w-full min-w-0 rounded-[var(--vault-radius-input)] bg-[var(--vault-surface-input)] pl-12 pr-4 text-left text-[15px] font-normal leading-[22px] text-[var(--vault-text-primary)] transition-colors placeholder:text-right placeholder:text-[13px] placeholder:font-normal placeholder:leading-[22px] placeholder:text-[var(--vault-text-muted)] focus:border-[var(--vault-accent-orange-start)] focus:outline-none focus:ring-2 focus:ring-[#F26513]/25 disabled:cursor-not-allowed disabled:opacity-60 ${inputBorderClass}`}
                 />
 
-                {/* Left-side visibility toggle icon consistent with RTL reading order (FR-006) */}
+                {/* Left-side visibility toggle icon consistent with RTL reading order */}
                 <button
                   type="button"
-                  onClick={() => setShowToken((prev) => !prev)}
+                  onClick={() => setShowPassword((prev) => !prev)}
                   disabled={loading}
-                  aria-label={showToken ? "مخفی کردن توکن نشست" : "نمایش توکن نشست"}
-                  aria-pressed={showToken}
+                  aria-label={showPassword ? "مخفی کردن رمز عبور" : "نمایش رمز عبور"}
+                  aria-pressed={showPassword}
                   className="absolute left-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--vault-text-muted)] transition-colors hover:text-[var(--vault-text-primary)] focus:outline-none focus:ring-2 focus:ring-[#F26513]/50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {showToken ? (
+                  {showPassword ? (
                     <EyeOffIcon className="h-5 w-5" />
                   ) : (
                     <EyeIcon className="h-5 w-5" />
@@ -156,7 +197,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               </div>
             </div>
 
-            {/* Dark-harmonious Persian error banner for validation or authentication failures (13:116) */}
+            {/* Dark-harmonious Persian error banner for validation or authentication failures */}
             {activeError && (
               <div
                 id="login-error-alert"
@@ -169,7 +210,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               </div>
             )}
 
-            {/* Right-aligned Remember-Me checkbox governing sessionStorage vs localStorage (FR-008) */}
+            {/* Right-aligned Remember-Me checkbox governing sessionStorage vs localStorage */}
             <div className="flex items-center justify-start">
               <label
                 htmlFor="remember-me-checkbox"
@@ -211,7 +252,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               </label>
             </div>
 
-            {/* Full-width glowing orange submit button with idle/loading states (13:27 / 13:144) */}
+            {/* Full-width glowing orange submit button with idle/loading states */}
             <button
               type="submit"
               disabled={loading}

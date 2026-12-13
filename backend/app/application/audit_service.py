@@ -67,6 +67,11 @@ class AuditSafeDetails(BaseModel):
     purged_version_count: int | None = None
     folder_path_changed: bool | None = None
     folder_has_group_grants: bool | None = None
+    must_change_password: bool | None = None
+    sessions_revoked_count: int | None = None
+    failed_attempts_count: int | None = None
+    lockout_minutes: int | None = None
+    auth_method: str | None = None
 
     @model_validator(mode="before")
     @classmethod

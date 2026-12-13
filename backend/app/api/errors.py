@@ -21,6 +21,7 @@ from app.domain.authorization import (
     InvisibleResourceError,
 )
 from app.domain.jalali import JalaliDateError
+from app.domain.password_policy import PasswordPolicyViolationError
 from app.domain.ports.identity import TokenVerificationError
 from app.domain.ports.storage import (
     IntegrityVerificationError,
@@ -102,6 +103,37 @@ class UnsupportedMediaTypeHttpError(AppHttpError):
             code="UNSUPPORTED_MEDIA_TYPE",
             message=message,
         )
+
+
+class PasswordChangeRequiredError(AppHttpError):
+    """Raised when a session with must_change_password=True accesses operational routes (403)."""
+
+    def __init__(
+        self,
+        message: str = "Password rotation is required before accessing archival resources.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="PASSWORD_CHANGE_REQUIRED",
+            message=message,
+        )
+
+
+class RateLimitExceededError(AppHttpError):
+    """Raised when login sliding-window rate limits are exceeded (HTTP 429 + Retry-After)."""
+
+    def __init__(
+        self,
+        *,
+        retry_after_seconds: int,
+        message: str = "Too many authentication attempts. Please retry later.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            code="TOO_MANY_REQUESTS",
+            message=message,
+        )
+        self.retry_after_seconds = max(1, retry_after_seconds)
 
 
 def _request_id_for(request: Request) -> str:
@@ -263,6 +295,30 @@ def register_exception_handlers(app: FastAPI) -> None:
             code="AUDIT_UNAVAILABLE",
             message="Mandatory audit logging is currently unavailable; operation aborted.",
         )
+
+    @app.exception_handler(PasswordPolicyViolationError)
+    async def _handle_password_policy_violation(
+        request: Request, exc: PasswordPolicyViolationError
+    ) -> JSONResponse:
+        return _error_json(
+            request,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code=exc.reason_code,
+            message=exc.message,
+        )
+
+    @app.exception_handler(RateLimitExceededError)
+    async def _handle_rate_limit_exceeded(
+        request: Request, exc: RateLimitExceededError
+    ) -> JSONResponse:
+        response = _error_json(
+            request,
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+        )
+        response.headers["Retry-After"] = str(exc.retry_after_seconds)
+        return response
 
     @app.exception_handler(AppHttpError)
     async def _handle_app_http_error(request: Request, exc: AppHttpError) -> JSONResponse:

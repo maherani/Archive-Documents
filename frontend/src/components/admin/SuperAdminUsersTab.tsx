@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  type AdminSetPasswordResponse,
   type ArchiveApiClient,
   type GroupResponse,
   type PaginationMeta,
@@ -12,8 +13,10 @@ import {
   formatSafeAdminError,
   isUnauthorizedError,
 } from "../../utils/adminPanelHelpers";
+import { toPersianDigits } from "../../utils/persian";
 import { DarkModalShell } from "../DarkModalShell";
-import { PlusIcon, SearchIcon, UserPlusIcon } from "../WorkspaceIcons";
+import { AdminSetPasswordModal } from "../PasswordLifecycleModals";
+import { KeyIcon, PlusIcon, SearchIcon, UserPlusIcon } from "../WorkspaceIcons";
 import {
   ADMIN_TBODY_ROW_CLASS,
   ADMIN_TD_CLASS,
@@ -83,6 +86,11 @@ export const SuperAdminUsersTab: React.FC<SuperAdminUsersTabProps> = ({
   const [editIsSuperAdmin, setEditIsSuperAdmin] = useState<boolean>(false);
   const [editBusy, setEditBusy] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
+
+  // Set / Reset User Password Modal (Q2 = A — separate from locked create-user-modal)
+  const [passwordTargetUser, setPasswordTargetUser] = useState<UserResponse | null>(null);
+  const [passwordModalMode, setPasswordModalMode] = useState<"initial" | "reset">("reset");
+  const [recentlyCreatedUser, setRecentlyCreatedUser] = useState<UserResponse | null>(null);
 
   const loadGuardRef = useRef(createRequestSequenceGuard());
 
@@ -161,7 +169,7 @@ export const SuperAdminUsersTab: React.FC<SuperAdminUsersTabProps> = ({
 
     setCreateBusy(true);
     try {
-      await client.createUser({
+      const createdUser = await client.createUser({
         external_subject: cleanedSub,
         username: cleanedUsername,
         display_name: cleanedDisplay,
@@ -169,6 +177,7 @@ export const SuperAdminUsersTab: React.FC<SuperAdminUsersTabProps> = ({
         is_super_admin: isSuperAdmin,
       });
       setShowCreateModal(false);
+      setRecentlyCreatedUser(createdUser && createdUser.id ? createdUser : null);
       setNotice("حساب کاربری جدید با موفقیت ایجاد شد.");
       await Promise.all([loadUsers(), onRefreshParent()]);
     } catch (err) {
@@ -181,6 +190,28 @@ export const SuperAdminUsersTab: React.FC<SuperAdminUsersTabProps> = ({
     } finally {
       setCreateBusy(false);
     }
+  };
+
+  const handleOpenPasswordModal = (user: UserResponse, mode: "initial" | "reset") => {
+    setPasswordModalMode(mode);
+    setPasswordTargetUser(user);
+  };
+
+  const handlePasswordSetSuccess = (
+    result: AdminSetPasswordResponse,
+    targetUser: UserResponse,
+  ) => {
+    setPasswordTargetUser(null);
+    if (recentlyCreatedUser && recentlyCreatedUser.id === targetUser.id) {
+      setRecentlyCreatedUser(null);
+    }
+    const revokedNote =
+      result.sessions_revoked_count > 0
+        ? ` (${toPersianDigits(result.sessions_revoked_count)} نشست فعال قبلی ابطال شد)`
+        : "";
+    setNotice(
+      `رمز عبور کاربر «${targetUser.display_name}» با موفقیت ثبت شد${revokedNote}.`,
+    );
   };
 
   const handleOpenEditModal = (user: UserResponse) => {
@@ -278,7 +309,33 @@ export const SuperAdminUsersTab: React.FC<SuperAdminUsersTabProps> = ({
       </div>
 
       {error && <AdminErrorAlert message={error} onRetry={() => void loadUsers()} />}
-      {notice && <AdminNoticeBanner message={notice} />}
+      {notice && (
+        <div className="space-y-2">
+          <AdminNoticeBanner message={notice} />
+          {recentlyCreatedUser && (
+            <div
+              data-testid="post-create-password-step"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-3.5 py-2.5 text-[12px] text-[var(--vault-workspace-text-secondary)]"
+            >
+              <span className="min-w-0 break-words">
+                گام دوم اختیاری: تنظیم رمز عبور اولیه برای «{recentlyCreatedUser.display_name}» (
+                <span dir="ltr" className="font-mono text-[11px]">
+                  {recentlyCreatedUser.username}
+                </span>
+                )
+              </span>
+              <button
+                type="button"
+                onClick={() => handleOpenPasswordModal(recentlyCreatedUser, "initial")}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] px-3 py-1.5 text-[11px] font-semibold text-[var(--vault-workspace-text-primary)] transition hover:bg-[var(--vault-surface-active-pill)] vault-focus-ring"
+              >
+                <KeyIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>تنظیم رمز عبور اولیه</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <AdminSkeletonRows rows={5} label="در حال بارگذاری کاربران سامانه..." />
@@ -381,13 +438,24 @@ export const SuperAdminUsersTab: React.FC<SuperAdminUsersTabProps> = ({
                       )}
                     </td>
                     <td className={ADMIN_TD_CLASS}>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditModal(user)}
-                        className="rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
-                      >
-                        ویرایش
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditModal(user)}
+                          className="rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                        >
+                          ویرایش
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`تنظیم / بازنشانی رمز عبور ${user.display_name}`}
+                          onClick={() => handleOpenPasswordModal(user, "reset")}
+                          className="inline-flex items-center gap-1 rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                        >
+                          <KeyIcon className="h-3 w-3 shrink-0" />
+                          <span>تنظیم / بازنشانی رمز</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -588,6 +656,18 @@ export const SuperAdminUsersTab: React.FC<SuperAdminUsersTabProps> = ({
             </label>
           </div>
         </DarkModalShell>
+      )}
+
+      {/* Set / Reset User Password Modal (DarkModalShell — Q2 = A, POST /admin/users/{id}/password) */}
+      {passwordTargetUser && (
+        <AdminSetPasswordModal
+          client={client}
+          targetUser={passwordTargetUser}
+          mode={passwordModalMode}
+          onClose={() => setPasswordTargetUser(null)}
+          onSuccess={handlePasswordSetSuccess}
+          onUnauthorized={onUnauthorized}
+        />
       )}
     </div>
   );

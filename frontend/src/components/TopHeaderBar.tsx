@@ -8,6 +8,7 @@ import type { ActiveView } from "./SidebarNav";
 import {
   ChevronLeftIcon,
   CloseIcon,
+  KeyIcon,
   LogoutIcon,
   MenuIcon,
   SearchIcon,
@@ -25,6 +26,7 @@ export interface TopHeaderBarProps {
   onQuickSearchClear: () => void;
   onOpenMobileDrawer: () => void;
   mobileDrawerOpen: boolean;
+  onOpenChangePassword?: () => void;
   onSignOut: () => void;
 }
 
@@ -48,6 +50,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
   onQuickSearchClear,
   onOpenMobileDrawer,
   mobileDrawerOpen,
+  onOpenChangePassword,
   onSignOut,
 }) => {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -244,6 +247,19 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
           >
             {roleLabel}
           </span>
+
+          {onOpenChangePassword && (
+            <button
+              type="button"
+              aria-label="تغییر رمز عبور"
+              title="تغییر رمز عبور"
+              onClick={onOpenChangePassword}
+              className="inline-flex h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 text-[12px] font-medium text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring sm:h-auto sm:px-[10px] sm:py-[6px]"
+            >
+              <KeyIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden md:inline">تغییر رمز عبور</span>
+            </button>
+          )}
 
           <button
             type="button"

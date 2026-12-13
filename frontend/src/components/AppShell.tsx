@@ -38,6 +38,7 @@ export interface AppShellProps {
   me: MeResponse;
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
+  onOpenChangePassword?: () => void;
   onSignOut: () => void;
   breadcrumbs: readonly FolderResponse[];
   onNavigateBreadcrumb: (index: number | null) => void;
@@ -62,6 +63,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   me,
   activeView,
   onSelectView,
+  onOpenChangePassword,
   onSignOut,
   breadcrumbs,
   onNavigateBreadcrumb,
@@ -149,6 +151,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           onQuickSearchClear={onQuickSearchClear}
           onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
           mobileDrawerOpen={mobileDrawerOpen}
+          onOpenChangePassword={onOpenChangePassword}
           onSignOut={onSignOut}
         />
 

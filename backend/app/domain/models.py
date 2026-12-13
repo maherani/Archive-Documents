@@ -108,6 +108,11 @@ class AuditActionType(StrEnum):
     """Canonical audit_logs.action_type values matching data-model.md Section 4."""
 
     AUTH_FAILURE = "AUTH_FAILURE"
+    AUTH_LOGIN_SUCCESS = "AUTH_LOGIN_SUCCESS"
+    AUTH_LOGOUT = "AUTH_LOGOUT"
+    AUTH_ACCOUNT_LOCKED = "AUTH_ACCOUNT_LOCKED"
+    AUTH_PASSWORD_CHANGED = "AUTH_PASSWORD_CHANGED"  # noqa: S105
+    ADMIN_PASSWORD_RESET = "ADMIN_PASSWORD_RESET"  # noqa: S105
     AUTHZ_DENIED = "AUTHZ_DENIED"
     USER_CREATE = "USER_CREATE"
     USER_UPDATE = "USER_UPDATE"
@@ -153,6 +158,8 @@ class ActorContext:
     group_ids: frozenset[UUID]
     administered_group_ids: frozenset[UUID]
     access_path: AccessPath
+    auth_session_id: UUID | None = None
+    must_change_password: bool = False
 
     @property
     def is_authenticated(self) -> bool:

@@ -57,6 +57,37 @@ export interface MeResponse {
   administered_group_ids: string[];
 }
 
+export interface LoginResponse {
+  access_token: string;
+  token_type: "bearer";
+  expires_at: string;
+  must_change_password: boolean;
+  me: MeResponse;
+}
+
+export interface AuthStatusResponse {
+  auth_method: "local_session" | "oidc_jwt";
+  must_change_password: boolean;
+  session_expires_at: string | null;
+  me: MeResponse;
+}
+
+export interface ChangePasswordResponse {
+  access_token: string;
+  token_type: "bearer";
+  expires_at: string;
+  must_change_password: false;
+  sessions_revoked_count: number;
+}
+
+export interface AdminSetPasswordResponse {
+  user_id: string;
+  must_change_password: boolean;
+  password_updated_at: string;
+  sessions_revoked_count: number;
+  lockout_cleared: boolean;
+}
+
 export interface GroupResponse {
   id: string;
   name: string;
@@ -255,6 +286,7 @@ export class ApiClientError extends Error {
   readonly currentVersion: number | undefined;
   readonly existingGroupId: string | undefined;
   readonly existingGroupName: string | undefined;
+  readonly retryAfterSeconds: number | undefined;
 
   constructor(params: {
     status: number;
@@ -265,6 +297,7 @@ export class ApiClientError extends Error {
     currentVersion?: number;
     existingGroupId?: string;
     existingGroupName?: string;
+    retryAfterSeconds?: number;
   }) {
     super(params.message);
     this.name = "ApiClientError";
@@ -275,11 +308,15 @@ export class ApiClientError extends Error {
     this.currentVersion = params.currentVersion;
     this.existingGroupId = params.existingGroupId;
     this.existingGroupName = params.existingGroupName;
+    this.retryAfterSeconds = params.retryAfterSeconds;
   }
 
   get persianMessage(): string {
     if (this.status === 401) {
-      return "احراز هویت نامعتبر یا منقضی است. لطفاً توکن نشست معتبر ارائه دهید.";
+      return "احراز هویت نامعتبر یا منقضی است. لطفاً مجدداً وارد شوید.";
+    }
+    if (this.status === 403 && this.code === "PASSWORD_CHANGE_REQUIRED") {
+      return "تغییر رمز عبور پیش از دسترسی به سامانه الزامی است.";
     }
     if (this.status === 403) {
       return "شما مجوز انجام این عملیات را ندارید.";
@@ -321,8 +358,20 @@ export class ApiClientError extends Error {
     if (this.status === 415) {
       return "قالب واقعی فایل در بازرسی محتوایی مجاز نیست.";
     }
+    if (this.status === 422 && this.code === "INVALID_CURRENT_PASSWORD") {
+      return "رمز عبور فعلی نادرست است.";
+    }
+    if (this.status === 422 && this.code === "PASSWORD_POLICY_VIOLATION") {
+      return "رمز عبور جدید با سیاست‌های امنیتی سامانه مطابقت ندارد.";
+    }
     if (this.status === 422) {
       return `خطای اعتبارسنجی ورودی: ${this.message}`;
+    }
+    if (this.status === 429 || this.code === "TOO_MANY_REQUESTS") {
+      if (this.retryAfterSeconds && this.retryAfterSeconds > 0) {
+        return `تعداد تلاش‌های ورود از حد مجاز فراتر رفته است. لطفاً پس از ${this.retryAfterSeconds} ثانیه دوباره تلاش کنید.`;
+      }
+      return "تعداد تلاش‌های ورود از حد مجاز فراتر رفته است. لطفاً دقایقی دیگر دوباره تلاش کنید.";
     }
     if (this.status === 500 && this.code === "INTEGRITY_VERIFICATION_FAILED") {
       return "خطای یکپارچگی فایل (SHA-256): تحویل فایل متوقف شد و در گزارش ممیزی ثبت گردید.";
@@ -343,21 +392,35 @@ export class ArchiveApiClient {
     this.getToken = options.getToken;
   }
 
-  private buildHeaders(extra?: Record<string, string>): Headers {
+  private buildHeaders(extra?: Record<string, string>, includeAuth = true): Headers {
     const headers = new Headers(extra);
     headers.set("X-Access-Path", "UI_API");
-    const token = this.getToken()?.trim();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
+    if (includeAuth) {
+      const token = this.getToken()?.trim();
+      if (token) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
     }
     return headers;
   }
 
-  private async requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private parseRetryAfterSeconds(response: Response): number | undefined {
+    const raw = response.headers?.get("Retry-After");
+    if (!raw) return undefined;
+    const parsed = Number.parseInt(raw.trim(), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+
+  private async requestJson<T>(
+    path: string,
+    init: RequestInit = {},
+    options?: { skipAuth?: boolean },
+  ): Promise<T> {
     const headers = this.buildHeaders(
       init.body && !(init.body instanceof FormData)
         ? { "Content-Type": "application/json" }
         : undefined,
+      !options?.skipAuth,
     );
 
     const response = await fetch(`${this.baseUrl}${path}`, {
@@ -381,6 +444,7 @@ export class ArchiveApiClient {
         currentVersion: payload.current_version,
         existingGroupId: payload.existing_group_id,
         existingGroupName: payload.existing_group_name,
+        retryAfterSeconds: this.parseRetryAfterSeconds(response),
       });
     }
 
@@ -390,9 +454,61 @@ export class ArchiveApiClient {
     return (await response.json()) as T;
   }
 
-  // Identity
+  // Identity & Local Username/Password Authentication (Slice 8)
   getMe(): Promise<MeResponse> {
     return this.requestJson<MeResponse>("/me");
+  }
+
+  login(payload: {
+    username: string;
+    password: string;
+    remember_me?: boolean;
+  }): Promise<LoginResponse> {
+    return this.requestJson<LoginResponse>(
+      "/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          username: payload.username,
+          password: payload.password,
+          remember_me: Boolean(payload.remember_me),
+        }),
+      },
+      { skipAuth: true },
+    );
+  }
+
+  getAuthStatus(): Promise<AuthStatusResponse> {
+    return this.requestJson<AuthStatusResponse>("/auth/status");
+  }
+
+  logout(): Promise<void> {
+    return this.requestJson<void>("/auth/logout", {
+      method: "POST",
+    });
+  }
+
+  changePassword(payload: {
+    current_password: string;
+    new_password: string;
+  }): Promise<ChangePasswordResponse> {
+    return this.requestJson<ChangePasswordResponse>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  adminSetUserPassword(
+    userId: string,
+    payload: { password: string; must_change_password?: boolean },
+  ): Promise<AdminSetPasswordResponse> {
+    return this.requestJson<AdminSetPasswordResponse>(`/admin/users/${userId}/password`, {
+      method: "POST",
+      body: JSON.stringify({
+        password: payload.password,
+        must_change_password: payload.must_change_password ?? true,
+      }),
+    });
   }
 
   // Folders
