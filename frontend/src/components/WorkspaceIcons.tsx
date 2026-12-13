@@ -582,3 +582,39 @@ export const AuditLogIcon: React.FC<WorkspaceIconProps> = ({ className = "h-4 w-
     <path d="M8.5 15.5h5" />
   </svg>
 );
+
+export const TrashBinIcon: React.FC<WorkspaceIconProps> = ({ className = "h-4 w-4" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    <path d="M4.5 6.5h15" />
+    <path d="M9.5 6.5V4.75A1.25 1.25 0 0 1 10.75 3.5h2.5a1.25 1.25 0 0 1 1.25 1.25V6.5" />
+    <path d="M6.5 6.5 7.4 18.7a1.75 1.75 0 0 0 1.74 1.55h5.72a1.75 1.75 0 0 0 1.74-1.55L17.5 6.5" />
+    <path d="M10 10.5v5.75" />
+    <path d="M14 10.5v5.75" />
+  </svg>
+);
+
+export const RestoreIcon: React.FC<WorkspaceIconProps> = ({ className = "h-4 w-4" }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.9}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    <path d="M4 12a8 8 0 1 0 2.34-5.66" />
+    <path d="M4 4.5v4.25h4.25" />
+    <path d="M12 8.25V12l2.75 1.75" />
+  </svg>
+);

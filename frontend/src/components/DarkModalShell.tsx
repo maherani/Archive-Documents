@@ -11,6 +11,8 @@ export interface DarkModalShellProps {
   busy: boolean;
   submitLabel: string;
   submittingLabel: string;
+  submitVariant?: "orange" | "danger";
+  submitDisabled?: boolean;
   onSubmit: (e: React.FormEvent) => void;
   onClose: () => void;
   testId?: string;
@@ -40,6 +42,8 @@ export const DarkModalShell: React.FC<DarkModalShellProps> = ({
   busy,
   submitLabel,
   submittingLabel,
+  submitVariant = "orange",
+  submitDisabled = false,
   onSubmit,
   onClose,
   testId,
@@ -87,6 +91,21 @@ export const DarkModalShell: React.FC<DarkModalShellProps> = ({
       onClose();
     }
   };
+
+  const isSubmitDisabled = busy || submitDisabled;
+
+  const handleFormSubmit = (event: React.FormEvent) => {
+    if (isSubmitDisabled) {
+      event.preventDefault();
+      return;
+    }
+    onSubmit(event);
+  };
+
+  const submitButtonClassName =
+    submitVariant === "danger"
+      ? "inline-flex items-center justify-center gap-2 rounded-[10px] border border-[var(--vault-error-border)] bg-[var(--vault-semantic-danger)] px-4 py-2 text-[12px] font-bold text-[var(--vault-workspace-text-primary)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 vault-focus-ring"
+      : "vault-cta-orange inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-[12px] font-bold text-[var(--vault-workspace-text-primary)] transition disabled:cursor-not-allowed disabled:opacity-65 vault-focus-ring";
 
   return (
     <div
@@ -137,7 +156,7 @@ export const DarkModalShell: React.FC<DarkModalShellProps> = ({
         {/* Form wraps scrollable body and sticky footer so Enter-submit and CTA click stay unified */}
         <form
           noValidate
-          onSubmit={onSubmit}
+          onSubmit={handleFormSubmit}
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 sm:px-5 sm:py-5">
@@ -146,7 +165,7 @@ export const DarkModalShell: React.FC<DarkModalShellProps> = ({
             </fieldset>
           </div>
 
-          {/* Sticky Dark Action Footer: Secondary «انصراف» + Strictly One Orange Primary CTA */}
+          {/* Sticky Dark Action Footer: Secondary «انصراف» + Primary CTA (orange or danger) */}
           <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-[var(--vault-border-divider)] bg-[var(--vault-surface-table-header)] px-4 py-3 sm:px-5 sm:py-3.5">
             <button
               type="button"
@@ -163,9 +182,9 @@ export const DarkModalShell: React.FC<DarkModalShellProps> = ({
             <button
               type="submit"
               data-primary-cta="true"
-              disabled={busy}
+              disabled={isSubmitDisabled}
               aria-busy={busy}
-              className="vault-cta-orange inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-[12px] font-bold text-[var(--vault-workspace-text-primary)] transition disabled:cursor-not-allowed disabled:opacity-65 vault-focus-ring"
+              className={submitButtonClassName}
             >
               {busy ? (
                 <>

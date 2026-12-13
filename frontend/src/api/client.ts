@@ -135,6 +135,42 @@ export interface DocumentVersionResponse {
   created_at: string;
 }
 
+export type DocumentLifecycleWarning =
+  | "FOLDER_PATH_CHANGED"
+  | "FOLDER_HAS_NO_GROUP_PERMISSIONS";
+
+export interface RecycleBinItemResponse {
+  id: string;
+  folder_id: string;
+  folder_name: string;
+  folder_path: string | null;
+  document_number: string;
+  document_source: string;
+  classification_level: ClassificationLevel;
+  document_date: string;
+  document_date_jalali: string;
+  current_version_number: number;
+  version_count: number;
+  deleted_at: string;
+  deleted_by_user_id: string;
+  deleted_by_display_name: string | null;
+  deletion_reason: string;
+}
+
+export interface RestoreDocumentResult {
+  document: DocumentResponse;
+  warnings: DocumentLifecycleWarning[];
+}
+
+export interface PurgeDocumentResult {
+  document_id: string;
+  document_number: string;
+  purged_version_count: number;
+  blobs_removed: number;
+  blobs_retained_shared: number;
+  blobs_failed: number;
+}
+
 export interface AuditLogResponse {
   id: string;
   occurred_at: string;
@@ -266,6 +302,15 @@ export class ApiClientError extends Error {
     }
     if (this.status === 409 && this.code === "GROUP_ADMIN_REMOVAL_BLOCKED") {
       return "امکان حذف مدیر فعلی گروه وجود ندارد. ابتدا مدیریت گروه را لغو یا به عضو دیگری واگذار کنید، سپس کاربر را از گروه حذف نمایید.";
+    }
+    if (this.status === 409 && this.code === "DOCUMENT_ALREADY_SOFT_DELETED") {
+      return "این سند پیش‌تر به سطل بازیافت منتقل شده است.";
+    }
+    if (this.status === 409 && this.code === "DOCUMENT_NOT_SOFT_DELETED") {
+      return "این عملیات فقط برای اسناد موجود در سطل بازیافت مجاز است.";
+    }
+    if (this.status === 409 && this.code === "ORIGINAL_FOLDER_UNAVAILABLE") {
+      return "پوشه مبدأ این سند در دسترس نیست؛ بازیابی انجام نشد.";
     }
     if (this.status === 409) {
       return `تعارض داده: ${this.message}`;
@@ -742,5 +787,58 @@ export class ArchiveApiClient {
     if (params?.page_size) qs.set("page_size", String(params.page_size));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.requestJson<PaginatedResponse<AuditLogResponse>>(`/admin/audit-logs${suffix}`);
+  }
+
+  // Super Admin Two-Stage Document Lifecycle (Slice 7)
+  softDeleteDocument(
+    documentId: string,
+    payload: { reason: string },
+  ): Promise<RecycleBinItemResponse> {
+    return this.requestJson<RecycleBinItemResponse>(
+      `/admin/documents/${documentId}/soft-delete`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
+  listRecycleBin(params?: {
+    page?: number;
+    page_size?: number;
+  }): Promise<PaginatedResponse<RecycleBinItemResponse>> {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<PaginatedResponse<RecycleBinItemResponse>>(
+      `/admin/documents/recycle-bin${suffix}`,
+    );
+  }
+
+  restoreDocument(
+    documentId: string,
+    payload?: { note?: string | null },
+  ): Promise<RestoreDocumentResult> {
+    return this.requestJson<RestoreDocumentResult>(
+      `/admin/documents/${documentId}/restore`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+    );
+  }
+
+  purgeDocument(
+    documentId: string,
+    payload: { reason: string; confirm_document_number: string },
+  ): Promise<PurgeDocumentResult> {
+    return this.requestJson<PurgeDocumentResult>(
+      `/admin/documents/${documentId}/permanent-purge`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
   }
 }

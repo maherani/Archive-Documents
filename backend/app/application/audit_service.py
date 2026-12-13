@@ -62,6 +62,11 @@ class AuditSafeDetails(BaseModel):
     bootstrap: bool | None = None
     worker_job: str | None = None
     detail_note: str | None = None
+    document_number: str | None = None
+    operation_reason: str | None = None
+    purged_version_count: int | None = None
+    folder_path_changed: bool | None = None
+    folder_has_group_grants: bool | None = None
 
     @model_validator(mode="before")
     @classmethod

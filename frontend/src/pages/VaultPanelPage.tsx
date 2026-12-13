@@ -22,9 +22,11 @@ import {
   NewVersionModal,
   UploadDocumentModal,
 } from "../components/DocumentModals";
+import { SoftDeleteDocumentModal } from "../components/DocumentLifecycleModals";
 import { VaultDocumentsTable } from "../components/VaultDocumentsTable";
 import { VaultFilterBar } from "../components/VaultFilterBar";
 import { VaultToolbar } from "../components/VaultToolbar";
+import { canManageDocumentLifecycle } from "../utils/documentLifecycle";
 import { deriveDocumentFolderPath } from "../utils/inspectorFormatters";
 import {
   type JalaliRangeValidation,
@@ -123,6 +125,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [editingDoc, setEditingDoc] = useState<DocumentResponse | null>(null);
   const [versioningDoc, setVersioningDoc] = useState<DocumentResponse | null>(null);
+  const [softDeletingDoc, setSoftDeletingDoc] = useState<DocumentResponse | null>(null);
   const [inspectorDoc, setInspectorDoc] = useState<DocumentResponse | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("versions");
   const [inspectorVersions, setInspectorVersions] = useState<DocumentVersionResponse[]>([]);
@@ -140,6 +143,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   const lastHandledQuickSearchSeqRef = useRef<number>(quickSearchSignal?.seq ?? 0);
 
   const activeFolder = breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1] : null;
+  const canManageLifecycle = canManageDocumentLifecycle(me);
 
   const uploadCapability = useMemo(
     () =>
@@ -519,6 +523,29 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
     await loadDocuments({ page: docPage });
   };
 
+  const handleSoftDeleteSubmit = async (documentId: string, reason: string) => {
+    if (typeof client.softDeleteDocument !== "function") {
+      throw new Error("سرویس انتقال به سطل بازیافت در دسترس نیست.");
+    }
+    try {
+      await client.softDeleteDocument(documentId, { reason });
+    } catch (err) {
+      if (isUnauthorizedError(err) && onUnauthorized) {
+        onUnauthorized(err.persianMessage);
+        return;
+      }
+      throw err;
+    }
+    setBannerSuccess(
+      "سند با موفقیت به سطل بازیافت منتقل شد و از فهرست اسناد فعال خارج گردید.",
+    );
+    if (inspectorDoc && inspectorDoc.id === documentId) {
+      handleCloseInspector();
+    }
+    const nextPage = documents.length === 1 && docPage > 1 ? docPage - 1 : docPage;
+    await loadDocuments({ page: nextPage });
+  };
+
   const handleNewVersionSubmit = async (
     documentId: string,
     file: File,
@@ -704,6 +731,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
           onOpenHistory={(doc) => handleOpenInspector(doc, "versions")}
           onOpenNewVersion={(doc) => setVersioningDoc(doc)}
           onOpenMetadataEdit={(doc) => setEditingDoc(doc)}
+          onOpenSoftDelete={canManageLifecycle ? (doc) => setSoftDeletingDoc(doc) : undefined}
         />
       </section>
 
@@ -750,6 +778,15 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
         />
       )}
 
+      {canManageLifecycle && softDeletingDoc && (
+        <SoftDeleteDocumentModal
+          document={softDeletingDoc}
+          onClose={() => setSoftDeletingDoc(null)}
+          onSubmit={handleSoftDeleteSubmit}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+
       {inspectorDoc && (
         <DocumentInspectorDrawer
           document={inspectorDoc}
@@ -768,12 +805,17 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
             setInspectorActionError(null);
             setInspectorActionSuccess(null);
           }}
-          hasStackedModal={Boolean(showUploadModal || editingDoc || versioningDoc)}
+          hasStackedModal={Boolean(
+            showUploadModal || editingDoc || versioningDoc || softDeletingDoc,
+          )}
           onClose={handleCloseInspector}
           onDownloadCurrent={(docId) => handleInspectorDownload(docId)}
           onDownloadVersion={(docId, verId) => handleInspectorDownload(docId, verId)}
           onOpenNewVersion={(doc) => setVersioningDoc(doc)}
           onOpenMetadataEdit={(doc) => setEditingDoc(doc)}
+          onRequestSoftDelete={
+            canManageLifecycle ? (doc) => setSoftDeletingDoc(doc) : undefined
+          }
           onSelectTag={handleAddTag}
         />
       )}

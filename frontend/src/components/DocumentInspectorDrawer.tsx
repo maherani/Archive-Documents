@@ -15,6 +15,7 @@ import {
   formatJalaliDateTimeFromIso,
 } from "../utils/jalali";
 import { toPersianDigits } from "../utils/persian";
+import { canManageDocumentLifecycle } from "../utils/documentLifecycle";
 import { computeInspectorCapabilities } from "../utils/vaultPermissions";
 import { ClassificationBadge } from "./ClassificationBadge";
 import { SystemTagChips } from "./SystemTagChips";
@@ -32,6 +33,7 @@ import {
   LockIcon,
   RefreshIcon,
   SpinnerIcon,
+  TrashBinIcon,
 } from "./WorkspaceIcons";
 
 export type InspectorTab = "details" | "versions";
@@ -57,6 +59,7 @@ export interface DocumentInspectorDrawerProps {
   onDownloadVersion: (documentId: string, versionId: string) => Promise<void>;
   onOpenNewVersion?: (doc: DocumentResponse) => void;
   onOpenMetadataEdit?: (doc: DocumentResponse) => void;
+  onRequestSoftDelete?: (doc: DocumentResponse) => void;
   onSelectTag?: (tag: string) => void;
 }
 
@@ -91,6 +94,7 @@ export const DocumentInspectorDrawer: React.FC<DocumentInspectorDrawerProps> = (
   onDownloadVersion,
   onOpenNewVersion,
   onOpenMetadataEdit,
+  onRequestSoftDelete,
   onSelectTag,
 }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -149,6 +153,7 @@ export const DocumentInspectorDrawer: React.FC<DocumentInspectorDrawerProps> = (
     () => computeInspectorCapabilities(me, doc),
     [me, doc],
   );
+  const canManageLifecycle = canManageDocumentLifecycle(me);
 
   const documentUploader = useMemo(
     () => formatUploaderIdentity(doc.uploaded_by, me.user.id),
@@ -746,6 +751,19 @@ export const DocumentInspectorDrawer: React.FC<DocumentInspectorDrawerProps> = (
                 >
                   <EditMetadataIcon className="h-[14px] w-[14px] text-[var(--vault-semantic-warning)]" />
                   <span>ویرایش فراداده</span>
+                </button>
+              )}
+
+              {/* Slice 7 Super-Admin-Only Stage 1 Trigger (secondary danger-tint, never orange) */}
+              {canManageLifecycle && onRequestSoftDelete && (
+                <button
+                  type="button"
+                  data-testid="inspector-soft-delete-btn"
+                  onClick={() => onRequestSoftDelete(doc)}
+                  className="flex w-full items-center justify-center gap-[7px] rounded-[9px] border border-[var(--vault-border-divider)] bg-[var(--vault-semantic-danger-tint)] px-[14px] py-[9px] text-[12px] font-semibold text-[var(--vault-semantic-danger)] transition hover:border-[var(--vault-semantic-danger)]/50 vault-focus-ring"
+                >
+                  <TrashBinIcon className="h-[14px] w-[14px] shrink-0 text-[var(--vault-semantic-danger)]" />
+                  <span>انتقال به سطل بازیافت</span>
                 </button>
               )}
 

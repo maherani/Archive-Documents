@@ -8,6 +8,7 @@ import type {
 import { useIsMobileViewport } from "../hooks/useMediaQuery";
 import { formatJalaliDateFromIso } from "../utils/jalali";
 import { toPersianDigits } from "../utils/persian";
+import { canManageDocumentLifecycle } from "../utils/documentLifecycle";
 import { isWritablePermission } from "../utils/vaultPermissions";
 import { ClassificationBadge } from "./ClassificationBadge";
 import { SystemTagChips } from "./SystemTagChips";
@@ -18,6 +19,7 @@ import {
   FileDocIcon,
   InboxEmptyIcon,
   RefreshIcon,
+  TrashBinIcon,
   UploadVersionIcon,
   VersionsIcon,
 } from "./WorkspaceIcons";
@@ -38,6 +40,7 @@ export interface VaultDocumentsTableProps {
   onOpenDetails?: (doc: DocumentResponse) => void;
   onOpenNewVersion: (doc: DocumentResponse) => void;
   onOpenMetadataEdit: (doc: DocumentResponse) => void;
+  onOpenSoftDelete?: (doc: DocumentResponse) => void;
 }
 
 const SKELETON_ROW_INDICES = [0, 1, 2, 3, 4] as const;
@@ -67,8 +70,10 @@ export const VaultDocumentsTable: React.FC<VaultDocumentsTableProps> = ({
   onOpenDetails,
   onOpenNewVersion,
   onOpenMetadataEdit,
+  onOpenSoftDelete,
 }) => {
   const isMobileViewport = useIsMobileViewport();
+  const canManageLifecycle = canManageDocumentLifecycle(me);
 
   const renderPaginationFooter = () => {
     if (!pagination || loading || error) {
@@ -340,6 +345,19 @@ export const VaultDocumentsTable: React.FC<VaultDocumentsTableProps> = ({
                       <span>ویرایش فراداده</span>
                     </button>
                   )}
+
+                  {canManageLifecycle && onOpenSoftDelete && (
+                    <button
+                      type="button"
+                      aria-label="انتقال به سطل بازیافت"
+                      data-testid={`mobile-soft-delete-btn-${doc.id}`}
+                      onClick={() => onOpenSoftDelete(doc)}
+                      className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-semantic-danger-tint)] px-[8px] py-[4px] text-[10px] font-medium text-[var(--vault-semantic-danger)] transition hover:border-[var(--vault-semantic-danger)]/50 vault-focus-ring"
+                    >
+                      <TrashBinIcon className="h-3 w-3 shrink-0" />
+                      <span>انتقال به سطل بازیافت</span>
+                    </button>
+                  )}
                 </div>
               </article>
             );
@@ -570,6 +588,19 @@ export const VaultDocumentsTable: React.FC<VaultDocumentsTableProps> = ({
                               className="flex h-[28px] w-[28px] items-center justify-center rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] text-[var(--vault-workspace-text-secondary)] transition hover:border-[#F59E0B]/40 hover:bg-[var(--vault-semantic-warning-tint)] hover:text-[var(--vault-semantic-warning)] vault-focus-ring"
                             >
                               <EditMetadataIcon className="h-[14px] w-[14px]" />
+                            </button>
+                          )}
+
+                          {canManageLifecycle && onOpenSoftDelete && (
+                            <button
+                              type="button"
+                              aria-label="انتقال به سطل بازیافت"
+                              title="انتقال به سطل بازیافت"
+                              data-testid={`table-soft-delete-btn-${doc.id}`}
+                              onClick={() => onOpenSoftDelete(doc)}
+                              className="flex h-[28px] w-[28px] items-center justify-center rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] text-[var(--vault-workspace-text-secondary)] transition hover:border-[var(--vault-semantic-danger)]/45 hover:bg-[var(--vault-semantic-danger-tint)] hover:text-[var(--vault-semantic-danger)] vault-focus-ring"
+                            >
+                              <TrashBinIcon className="h-[14px] w-[14px]" />
                             </button>
                           )}
                         </div>

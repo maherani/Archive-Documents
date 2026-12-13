@@ -30,6 +30,7 @@ import {
   EffectivePermissionBadge,
   RequestStatusBadge,
 } from "./AdminUiPrimitives";
+import { SuperAdminRecycleBinSection } from "./SuperAdminRecycleBinSection";
 
 export interface SuperAdminGovernanceTabProps {
   client: ArchiveApiClient;
@@ -666,6 +667,13 @@ export const SuperAdminGovernanceTab: React.FC<SuperAdminGovernanceTabProps> = (
           </AdminTableShell>
         )}
       </section>
+
+      {/* Slice 7 Super-Admin-Only Recycle Bin Subsection (`Q2 = A`, Tab 4 final block) */}
+      <SuperAdminRecycleBinSection
+        client={client}
+        onRefreshParent={onRefreshParent}
+        onUnauthorized={onUnauthorized}
+      />
 
       {/* Create Direct Folder Modal (`DarkModalShell`) */}
       {showCreateFolderModal && (

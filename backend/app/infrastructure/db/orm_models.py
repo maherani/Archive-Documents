@@ -1,6 +1,6 @@
 """SQLAlchemy 2.0 ORM models for all 13 tables across 11 schema groups in data-model.md (T012).
 
-Canonical table & field counts (13 tables / 107 fields):
+Canonical table & field counts (13 tables / 112 fields):
  1. users (10)
  2. groups (7)
  3. group_memberships (4)
@@ -8,7 +8,7 @@ Canonical table & field counts (13 tables / 107 fields):
  5. folder_closure (3)
  6. folder_creation_requests (14)
  7. group_folder_permissions (7)
- 8. documents (17)
+ 8. documents (22)
  9. document_versions (10)
 10. system_tags (5)
 11. folder_system_tags (3)
@@ -326,7 +326,7 @@ class GroupFolderPermissionORM(Base):
 
 
 # ---------------------------------------------------------------------------
-# 3.8 documents (17 fields)
+# 3.8 documents (22 fields)
 # ---------------------------------------------------------------------------
 class DocumentORM(Base):
     __tablename__ = "documents"
@@ -338,12 +338,23 @@ class DocumentORM(Base):
             name="documents_classification_valid",
         ),
         CheckConstraint("current_version_number >= 1", name="documents_version_positive"),
+        CheckConstraint(
+            "lifecycle_status IN ('ACTIVE', 'SOFT_DELETED') "
+            "AND ((lifecycle_status = 'SOFT_DELETED') = (deleted_at IS NOT NULL))",
+            name="documents_lifecycle_valid",
+        ),
         Index("idx_documents_folder_created", "folder_id", desc("created_at"), "id"),
         Index("idx_documents_number_norm", "document_number_normalized"),
         Index("idx_documents_source_norm", "document_source_normalized"),
         Index("idx_documents_date", "document_date"),
         Index("idx_documents_classification", "classification_level"),
         Index("idx_documents_uploaded_by", "uploaded_by"),
+        Index(
+            "idx_documents_recycle_bin",
+            desc("deleted_at"),
+            "id",
+            postgresql_where=text("deleted_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -389,6 +400,19 @@ class DocumentORM(Base):
         String(30), nullable=False, server_default=text("'ACTIVE'")
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    deletion_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deleted_folder_path_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+    restored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    restored_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -59,9 +59,10 @@ class FolderRequestStatus(StrEnum):
 
 
 class DocumentLifecycleStatus(StrEnum):
-    """Reserved Feature 004 lifecycle extension point; always ACTIVE in Feature 001."""
+    """Document lifecycle state supporting Slice 7 two-stage deletion (`ACTIVE`, `SOFT_DELETED`)."""
 
     ACTIVE = "ACTIVE"
+    SOFT_DELETED = "SOFT_DELETED"
 
 
 class AccessPath(StrEnum):
@@ -131,6 +132,9 @@ class AuditActionType(StrEnum):
     DOCUMENT_VIEW = "DOCUMENT_VIEW"
     DOCUMENT_DOWNLOAD = "DOCUMENT_DOWNLOAD"
     DOCUMENT_LIST_SEARCH = "DOCUMENT_LIST_SEARCH"
+    DOCUMENT_SOFT_DELETED = "DOCUMENT_SOFT_DELETED"
+    DOCUMENT_RESTORED = "DOCUMENT_RESTORED"
+    DOCUMENT_PERMANENTLY_PURGED = "DOCUMENT_PERMANENTLY_PURGED"
     INTEGRITY_VERIFICATION_FAILURE = "INTEGRITY_VERIFICATION_FAILURE"
     AUDIT_LOG_INSPECT = "AUDIT_LOG_INSPECT"
     GROUP_ACTIVITY_INSPECT = "GROUP_ACTIVITY_INSPECT"
