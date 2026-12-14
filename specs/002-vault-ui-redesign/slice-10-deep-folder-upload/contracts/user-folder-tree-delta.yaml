@@ -1,0 +1,153 @@
+openapi: 3.1.0
+info:
+  title: Archive-Documents Slice 10 User Authorized Folder Tree Contract Delta
+  version: 0.2.4-slice10
+  description: >
+    Slice-local contract delta documenting the single hidden read-only user-scoped folder tree
+    endpoint introduced in Feature 002 Slice 10 (`include_in_schema=False`).
+    The frozen Feature 001 OpenAPI specification (`specs/001-core-archival-vault/contracts/openapi.yaml`,
+    30 paths / 37 operations), `POST /api/v1/folders/{folder_id}/documents`, `GET /api/v1/folders`,
+    and Slice 9's `FolderTreeResponse` / `FolderTreeNodeResponse` schemas remain 100% unmodified.
+
+paths:
+  /api/v1/folders/tree:
+    get:
+      summary: List complete authorized folder hierarchy tree for the authenticated caller
+      description: >
+        Returns every active (`deleted_at IS NULL`) folder and nested subfolder across arbitrary
+        depths (`0..N`) authorized for the authenticated caller in deterministic iterative DFS
+        pre-order. For `SUPER_ADMIN`, returns all active vault folders with
+        `effective_permission = "ADMIN"`. For non-Super-Admin callers, resolves `MAX` effective
+        permission (`WRITE` > `READ`) across all groups the caller belongs to via `folder_closure`
+        and strips unauthorized parent IDs (`parent_id = null`) and unauthorized ancestor names
+        from `path_segments` (zero existence leakage). Mounted with `include_in_schema=False`.
+        Audited fail-closed via `DOCUMENT_LIST_SEARCH` prior to returning any nodes.
+      operationId: listUserFolderTree
+      tags:
+        - Folders
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: writable_only
+          in: query
+          required: false
+          description: >
+            When `true`, restricts returned `items` strictly to folders where
+            `effective_permission` is `"WRITE"` or `"ADMIN"` while preserving authorized
+            `path_segments` computed from the caller's visible folder set.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Deterministic iterative DFS pre-order authorized folder hierarchy tree
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderTreeResponse"
+        "401":
+          description: Missing, invalid, expired, or revoked Bearer session (`AUTH_FAILURE`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Local account requires mandatory password rotation (`PASSWORD_CHANGE_REQUIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Audit Log persistence unavailable; fail-closed (`AUDIT_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Opaque local `avs_` session token or OIDC RS256 JWT
+  schemas:
+    FolderTreeNodeResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - parent_id
+        - name
+        - depth
+        - child_count
+        - path_segments
+        - system_tags
+        - effective_permission
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        parent_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: Null for vault roots or disconnected entry roots whose parent is unauthorized.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        depth:
+          type: integer
+          minimum: 0
+        child_count:
+          type: integer
+          minimum: 0
+        path_segments:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Ordered authorized folder names from entry root (`depth = 0`) to self inclusive.
+        system_tags:
+          type: array
+          items:
+            type: string
+        effective_permission:
+          type: string
+          enum:
+            - READ
+            - WRITE
+            - ADMIN
+        created_at:
+          type: string
+          format: date-time
+    FolderTreeResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - total_items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FolderTreeNodeResponse"
+        total_items:
+          type: integer
+          minimum: 0
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type:
+            - string
+            - "null"

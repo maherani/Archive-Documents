@@ -14,11 +14,13 @@ Enforces all Feature 001 User Story 1 invariants (`FR-001`–`FR-007`):
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import NoReturn
 from uuid import UUID, uuid4
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.errors import AppHttpError
+from app.api.errors import AppHttpError, GroupAdminAlreadyAssignedError
 from app.application.audit_service import AuditSafeDetails, AuditService
 from app.domain.authorization import AuthorizationService
 from app.domain.models import (
@@ -29,6 +31,7 @@ from app.domain.models import (
 )
 from app.domain.normalization import normalize_fa
 from app.infrastructure.db.orm_models import GroupMembershipORM, GroupORM, UserORM
+from app.infrastructure.db.repositories.auth_session_repo import AuthSessionRepository
 from app.infrastructure.db.repositories.user_group_repo import (
     ActorGroupMembershipRow,
     GroupMemberRow,
@@ -45,6 +48,12 @@ def _not_found(message: str = "Resource not found") -> AppHttpError:
     return AppHttpError(status_code=404, code="NOT_FOUND", message=message)
 
 
+def _is_group_admin_uniqueness_violation(exc: IntegrityError) -> bool:
+    """Detect PostgreSQL partial unique index violations for R4 (uq_groups_group_admin_user_id)."""
+    raw = f"{exc.orig or ''} {exc}"
+    return "uq_groups_group_admin_user_id" in raw
+
+
 class UserGroupService:
     """Transactional domain orchestration for users, groups, memberships, and Group Admins."""
 
@@ -55,11 +64,13 @@ class UserGroupService:
         authz_service: AuthorizationService,
         user_repo: UserRepository | None = None,
         group_repo: GroupRepository | None = None,
+        session_repo: AuthSessionRepository | None = None,
     ) -> None:
         self._audit = audit_service
         self._authz = authz_service
         self._users = user_repo or UserRepository()
         self._groups = group_repo or GroupRepository()
+        self._sessions = session_repo or AuthSessionRepository()
 
     # ------------------------------------------------------------------
     # Current Authenticated Actor (/api/v1/me)
@@ -102,6 +113,26 @@ class UserGroupService:
             page_size=page_size,
             search=search,
         )
+
+    async def list_users_with_groups(
+        self,
+        session: AsyncSession,
+        actor: ActorContext,
+        *,
+        page: int,
+        page_size: int,
+        search: str | None = None,
+    ) -> tuple[list[UserORM], dict[UUID, list[ActorGroupMembershipRow]], int]:
+        """List users with a single batched SQL query for each user's 0..N groups (R3)."""
+        users, total_items = await self.list_users(
+            session,
+            actor,
+            page=page,
+            page_size=page_size,
+            search=search,
+        )
+        groups_map = await self._users.list_users_groups_map(session, [u.id for u in users])
+        return users, groups_map, total_items
 
     async def get_user(
         self,
@@ -147,7 +178,7 @@ class UserGroupService:
 
         if await self._users.get_by_external_subject(session, cleaned_sub) is not None:
             raise _conflict("CONFLICT", "A user with this external_subject already exists.")
-        if await self._users.get_by_username(session, cleaned_username) is not None:
+        if await self._users.get_by_username_ci(session, cleaned_username) is not None:
             raise _conflict("CONFLICT", "A user with this username already exists.")
         if cleaned_email is not None and await self._users.get_by_email(session, cleaned_email):
             raise _conflict("CONFLICT", "A user with this email already exists.")
@@ -221,15 +252,24 @@ class UserGroupService:
                 user.email = cleaned_email
                 changed_fields.append("email")
 
+        now = datetime.now(tz=UTC)
+        revoked_count: int | None = None
         if is_active is not None:
             user.is_active = is_active
             changed_fields.append("is_active")
+            if is_active is False:
+                revoked_count = await self._sessions.revoke_all_for_user(
+                    session,
+                    user_id=user.id,
+                    now=now,
+                    reason="USER_DEACTIVATED",
+                )
 
         if is_super_admin is not None:
             user.is_super_admin = is_super_admin
             changed_fields.append("is_super_admin")
 
-        user.updated_at = datetime.now(tz=UTC)
+        user.updated_at = now
         await session.flush()
 
         await self._audit.record_in_transaction(
@@ -240,7 +280,10 @@ class UserGroupService:
             reason_code="OK",
             target_type=AuditTargetType.USER,
             target_id=user.id,
-            safe_details=AuditSafeDetails(changed_fields=changed_fields),
+            safe_details=AuditSafeDetails(
+                changed_fields=changed_fields,
+                sessions_revoked_count=revoked_count,
+            ),
         )
         await session.commit()
         await session.refresh(user)
@@ -284,6 +327,52 @@ class UserGroupService:
             raise _not_found("Group not found")
         return group
 
+    async def _record_r4_denial_and_raise(
+        self,
+        *,
+        actor: ActorContext,
+        target_group_id: UUID | None,
+        user_id: UUID,
+        existing_group: GroupORM | None,
+    ) -> NoReturn:
+        await self._audit.record_and_commit(
+            actor=actor,
+            action_type=AuditActionType.GROUP_ADMIN_ASSIGN,
+            outcome=AuditOutcome.DENIED,
+            reason_code="GROUP_ADMIN_ALREADY_ASSIGNED",
+            target_type=AuditTargetType.GROUP,
+            target_id=target_group_id,
+            secondary_target_id=user_id,
+            safe_details=AuditSafeDetails(
+                http_status=409,
+                detail_note="User already administers another group",
+            ),
+        )
+        raise GroupAdminAlreadyAssignedError(
+            existing_group_id=str(existing_group.id) if existing_group is not None else "",
+            existing_group_name=existing_group.name if existing_group is not None else "",
+        )
+
+    async def _ensure_group_admin_available(
+        self,
+        session: AsyncSession,
+        actor: ActorContext,
+        *,
+        user_id: UUID,
+        target_group_id: UUID | None = None,
+    ) -> None:
+        """Enforce R4: a user may administer at most one group at any time."""
+        existing_group = await self._groups.get_by_admin_user_id(session, user_id)
+        if existing_group is not None and (
+            target_group_id is None or existing_group.id != target_group_id
+        ):
+            await self._record_r4_denial_and_raise(
+                actor=actor,
+                target_group_id=target_group_id,
+                user_id=user_id,
+                existing_group=existing_group,
+            )
+
     async def create_group(
         self,
         session: AsyncSession,
@@ -310,6 +399,12 @@ class UserGroupService:
             admin_user = await self._users.get_by_id(session, group_admin_user_id)
             if admin_user is None:
                 raise _not_found("Assigned Group Admin user not found")
+            await self._ensure_group_admin_available(
+                session,
+                actor,
+                user_id=group_admin_user_id,
+                target_group_id=None,
+            )
 
         group = GroupORM(
             id=uuid4(),
@@ -318,44 +413,59 @@ class UserGroupService:
             group_admin_user_id=group_admin_user_id,
             created_by=actor.user_id,
         )
-        await self._groups.create(session, group)
+        try:
+            await self._groups.create(session, group)
 
-        # Auto-membership invariant: assigned Group Admin MUST belong to group_memberships.
-        if group_admin_user_id is not None:
-            await self._groups.add_membership(
-                session,
-                GroupMembershipORM(
-                    group_id=group.id,
-                    user_id=group_admin_user_id,
-                    assigned_by=actor.user_id,
-                ),
-            )
+            # Auto-membership invariant: assigned Group Admin MUST belong to group_memberships.
+            if group_admin_user_id is not None:
+                await self._groups.add_membership(
+                    session,
+                    GroupMembershipORM(
+                        group_id=group.id,
+                        user_id=group_admin_user_id,
+                        assigned_by=actor.user_id,
+                    ),
+                )
 
-        await self._audit.record_in_transaction(
-            session,
-            actor=actor,
-            action_type=AuditActionType.GROUP_CREATE,
-            outcome=AuditOutcome.SUCCESS,
-            reason_code="OK",
-            target_type=AuditTargetType.GROUP,
-            target_id=group.id,
-            secondary_target_id=group_admin_user_id,
-            safe_details=AuditSafeDetails(new_name=cleaned_name),
-        )
-        if group_admin_user_id is not None:
             await self._audit.record_in_transaction(
                 session,
                 actor=actor,
-                action_type=AuditActionType.GROUP_ADMIN_ASSIGN,
+                action_type=AuditActionType.GROUP_CREATE,
                 outcome=AuditOutcome.SUCCESS,
                 reason_code="OK",
                 target_type=AuditTargetType.GROUP,
                 target_id=group.id,
                 secondary_target_id=group_admin_user_id,
-                safe_details=AuditSafeDetails(detail_note="Auto-enrolled Group Admin in group"),
+                safe_details=AuditSafeDetails(new_name=cleaned_name),
             )
+            if group_admin_user_id is not None:
+                await self._audit.record_in_transaction(
+                    session,
+                    actor=actor,
+                    action_type=AuditActionType.GROUP_ADMIN_ASSIGN,
+                    outcome=AuditOutcome.SUCCESS,
+                    reason_code="OK",
+                    target_type=AuditTargetType.GROUP,
+                    target_id=group.id,
+                    secondary_target_id=group_admin_user_id,
+                    safe_details=AuditSafeDetails(detail_note="Auto-enrolled Group Admin in group"),
+                )
 
-        await session.commit()
+            await session.commit()
+        except IntegrityError as exc:
+            if group_admin_user_id is not None and _is_group_admin_uniqueness_violation(exc):
+                await session.rollback()
+                existing_group = await self._groups.get_by_admin_user_id(
+                    session, group_admin_user_id
+                )
+                await self._record_r4_denial_and_raise(
+                    actor=actor,
+                    target_group_id=None,
+                    user_id=group_admin_user_id,
+                    existing_group=existing_group,
+                )
+            raise
+
         await session.refresh(group)
         return group
 
@@ -433,45 +543,109 @@ class UserGroupService:
             target_user = await self._users.get_by_id(session, user_id)
             if target_user is None:
                 raise _not_found("Target user not found")
-
-            existing_membership = await self._groups.get_membership(
-                session, group_id=group.id, user_id=user_id
+            await self._ensure_group_admin_available(
+                session,
+                actor,
+                user_id=user_id,
+                target_group_id=group.id,
             )
-            if existing_membership is None:
-                await self._groups.add_membership(
-                    session,
-                    GroupMembershipORM(
-                        group_id=group.id,
-                        user_id=user_id,
-                        assigned_by=actor.user_id,
-                    ),
-                )
-                auto_enrolled = True
 
-        group.group_admin_user_id = user_id
-        group.updated_at = datetime.now(tz=UTC)
-        await session.flush()
-
-        await self._audit.record_in_transaction(
-            session,
-            actor=actor,
-            action_type=AuditActionType.GROUP_ADMIN_ASSIGN,
-            outcome=AuditOutcome.SUCCESS,
-            reason_code="OK" if user_id is not None else "GROUP_ADMIN_CLEARED",
-            target_type=AuditTargetType.GROUP,
-            target_id=group.id,
-            secondary_target_id=user_id,
-            safe_details=AuditSafeDetails(
-                detail_note=(
-                    "Auto-enrolled Group Admin into group_memberships"
-                    if auto_enrolled
-                    else None
+        try:
+            if user_id is not None:
+                existing_membership = await self._groups.get_membership(
+                    session, group_id=group.id, user_id=user_id
                 )
-            ),
-        )
-        await session.commit()
+                if existing_membership is None:
+                    await self._groups.add_membership(
+                        session,
+                        GroupMembershipORM(
+                            group_id=group.id,
+                            user_id=user_id,
+                            assigned_by=actor.user_id,
+                        ),
+                    )
+                    auto_enrolled = True
+
+            group.group_admin_user_id = user_id
+            group.updated_at = datetime.now(tz=UTC)
+            await session.flush()
+
+            await self._audit.record_in_transaction(
+                session,
+                actor=actor,
+                action_type=AuditActionType.GROUP_ADMIN_ASSIGN,
+                outcome=AuditOutcome.SUCCESS,
+                reason_code="OK" if user_id is not None else "GROUP_ADMIN_CLEARED",
+                target_type=AuditTargetType.GROUP,
+                target_id=group.id,
+                secondary_target_id=user_id,
+                safe_details=AuditSafeDetails(
+                    detail_note=(
+                        "Auto-enrolled Group Admin into group_memberships"
+                        if auto_enrolled
+                        else None
+                    )
+                ),
+            )
+            await session.commit()
+        except IntegrityError as exc:
+            if user_id is not None and _is_group_admin_uniqueness_violation(exc):
+                await session.rollback()
+                existing_group = await self._groups.get_by_admin_user_id(session, user_id)
+                await self._record_r4_denial_and_raise(
+                    actor=actor,
+                    target_group_id=group_id,
+                    user_id=user_id,
+                    existing_group=existing_group,
+                )
+            raise
+
         await session.refresh(group)
         return group
+
+    async def list_group_members_for_super_admin(
+        self,
+        session: AsyncSession,
+        actor: ActorContext,
+        *,
+        group_id: UUID,
+        page: int,
+        page_size: int,
+    ) -> tuple[list[GroupMemberRow], int]:
+        """List members of any group for Super Admin membership governance (R1-R3)."""
+        await self._authz.require_super_admin(
+            actor,
+            denied_action="ADMIN_GROUP_MEMBERS_LIST",
+            audit_service=self._audit,
+            target_type=AuditTargetType.GROUP,
+            target_id=group_id,
+        )
+
+        group = await self._groups.get_by_id(session, group_id)
+        if group is None:
+            raise _not_found("Group not found")
+
+        items, total_items = await self._groups.list_members_paginated(
+            session,
+            group_id=group.id,
+            page=page,
+            page_size=page_size,
+        )
+
+        # Fail-closed audit commit prior to returning group roster.
+        await self._audit.record_and_commit(
+            actor=actor,
+            action_type=AuditActionType.GROUP_ACTIVITY_INSPECT,
+            outcome=AuditOutcome.SUCCESS,
+            reason_code="OK",
+            target_type=AuditTargetType.GROUP,
+            target_id=group.id,
+            safe_details=AuditSafeDetails(
+                result_count=len(items),
+                detail_note="Super Admin listed group members",
+            ),
+        )
+        return items, total_items
 
     async def add_group_member(
         self,

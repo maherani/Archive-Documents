@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import (
     get_audit_service,
     get_authorization_service,
-    get_current_actor,
+    get_current_actor_allow_password_change,
     get_db_session,
 )
 from app.api.errors import AppHttpError
@@ -33,7 +33,7 @@ router = APIRouter(tags=["Identity"])
 
 @router.get("/me", response_model=CurrentUserResponse)
 async def get_me(
-    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    actor: Annotated[ActorContext, Depends(get_current_actor_allow_password_change)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
     authz_service: Annotated[AuthorizationService, Depends(get_authorization_service)],

@@ -9,6 +9,7 @@ that never duplicate or overwrite existing Super Admins.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import select, text
@@ -23,6 +24,8 @@ from app.domain.models import (
     AuditTargetType,
 )
 from app.domain.normalization import normalize_fa
+from app.domain.password_policy import validate_password_policy
+from app.infrastructure.auth.password_hasher import hash_password
 from app.infrastructure.db.orm_models import UserORM
 
 _BOOTSTRAP_ADVISORY_LOCK_KEY = 420_001_001
@@ -52,6 +55,7 @@ class BootstrapService:
         username: str = "superadmin",
         display_name: str = "System Administrator",
         access_path: AccessPath = AccessPath.BACKGROUND_WORKER,
+        initial_password: str | None = None,
     ) -> BootstrapResult:
         """Idempotently create the initial Super Admin if none exists, auditing atomically."""
         cleaned_subject = external_subject.strip()
@@ -79,13 +83,57 @@ class BootstrapService:
             .limit(1)
         )
         existing_admin = (await session.execute(existing_super_admin_stmt)).scalar_one_or_none()
+        cleaned_initial_pw = (
+            initial_password if initial_password is not None and initial_password != "" else None
+        )
         if existing_admin is not None:
+            if cleaned_initial_pw is not None and existing_admin.password_hash is None:
+                validate_password_policy(cleaned_initial_pw, username=existing_admin.username)
+                pw_hash = await hash_password(cleaned_initial_pw)
+                now = datetime.now(tz=UTC)
+                existing_admin.password_hash = pw_hash
+                existing_admin.must_change_password = True
+                existing_admin.password_updated_at = now
+                existing_admin.updated_at = now
+                bootstrap_actor = ActorContext.unauthenticated(
+                    access_path=access_path,
+                    external_subject="SYSTEM_BOOTSTRAP",
+                )
+                await self._audit_service.record_in_transaction(
+                    session,
+                    actor=bootstrap_actor,
+                    action_type=AuditActionType.ADMIN_PASSWORD_RESET,
+                    outcome=AuditOutcome.SUCCESS,
+                    reason_code="SUPER_ADMIN_INITIAL_PASSWORD_PROVISIONED",
+                    target_type=AuditTargetType.USER,
+                    target_id=existing_admin.id,
+                    safe_details=AuditSafeDetails(
+                        bootstrap=True,
+                        must_change_password=True,
+                    ),
+                )
+                await session.commit()
+                return BootstrapResult(
+                    created=False,
+                    user_id=existing_admin.id,
+                    external_subject=existing_admin.external_subject,
+                    reason="SUPER_ADMIN_INITIAL_PASSWORD_PROVISIONED",
+                )
             return BootstrapResult(
                 created=False,
                 user_id=existing_admin.id,
                 external_subject=existing_admin.external_subject,
                 reason="SUPER_ADMIN_ALREADY_EXISTS",
             )
+
+        pw_hash_new: str | None = None
+        pw_updated_at: datetime | None = None
+        must_change = False
+        if cleaned_initial_pw is not None:
+            validate_password_policy(cleaned_initial_pw, username=cleaned_username)
+            pw_hash_new = await hash_password(cleaned_initial_pw)
+            pw_updated_at = datetime.now(tz=UTC)
+            must_change = True
 
         user_id = uuid4()
         new_admin = UserORM(
@@ -97,6 +145,9 @@ class BootstrapService:
             email=None,
             is_super_admin=True,
             is_active=True,
+            password_hash=pw_hash_new,
+            must_change_password=must_change,
+            password_updated_at=pw_updated_at,
         )
         session.add(new_admin)
         await session.flush()

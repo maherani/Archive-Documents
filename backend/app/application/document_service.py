@@ -53,6 +53,7 @@ from app.domain.ports.storage import (
     PayloadTooLargeError,
     StorageBackend,
 )
+from app.domain.unified_search import parse_unified_search_query
 from app.infrastructure.content_inspection import ContentInspector, DisallowedContentTypeError
 from app.infrastructure.db.orm_models import DocumentORM, DocumentVersionORM
 from app.infrastructure.db.repositories.document_repo import (
@@ -873,6 +874,7 @@ class DocumentService:
         document_date_from: str | None = None,
         document_date_to: str | None = None,
         date_calendar: CalendarKind = "gregorian",
+        q: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[AuthorizedDocumentRow], int]:
@@ -886,6 +888,7 @@ class DocumentService:
             calendar=date_calendar,
         )
         normalized_tags = normalize_tag_list(tags) if tags else []
+        parsed_unified = parse_unified_search_query(q)
         criteria = DocumentSearchFilter(
             folder_id=folder_id,
             include_subfolders=include_subfolders,
@@ -898,6 +901,7 @@ class DocumentService:
             description_norm=normalize_optional_fa(description),
             date_from=parsed_from,
             date_to=parsed_to,
+            unified_terms=parsed_unified.terms,
         )
 
         if actor.is_super_admin:

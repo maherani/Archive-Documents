@@ -59,9 +59,10 @@ class FolderRequestStatus(StrEnum):
 
 
 class DocumentLifecycleStatus(StrEnum):
-    """Reserved Feature 004 lifecycle extension point; always ACTIVE in Feature 001."""
+    """Document lifecycle state supporting Slice 7 two-stage deletion (`ACTIVE`, `SOFT_DELETED`)."""
 
     ACTIVE = "ACTIVE"
+    SOFT_DELETED = "SOFT_DELETED"
 
 
 class AccessPath(StrEnum):
@@ -107,6 +108,11 @@ class AuditActionType(StrEnum):
     """Canonical audit_logs.action_type values matching data-model.md Section 4."""
 
     AUTH_FAILURE = "AUTH_FAILURE"
+    AUTH_LOGIN_SUCCESS = "AUTH_LOGIN_SUCCESS"
+    AUTH_LOGOUT = "AUTH_LOGOUT"
+    AUTH_ACCOUNT_LOCKED = "AUTH_ACCOUNT_LOCKED"
+    AUTH_PASSWORD_CHANGED = "AUTH_PASSWORD_CHANGED"  # noqa: S105
+    ADMIN_PASSWORD_RESET = "ADMIN_PASSWORD_RESET"  # noqa: S105
     AUTHZ_DENIED = "AUTHZ_DENIED"
     USER_CREATE = "USER_CREATE"
     USER_UPDATE = "USER_UPDATE"
@@ -131,6 +137,9 @@ class AuditActionType(StrEnum):
     DOCUMENT_VIEW = "DOCUMENT_VIEW"
     DOCUMENT_DOWNLOAD = "DOCUMENT_DOWNLOAD"
     DOCUMENT_LIST_SEARCH = "DOCUMENT_LIST_SEARCH"
+    DOCUMENT_SOFT_DELETED = "DOCUMENT_SOFT_DELETED"
+    DOCUMENT_RESTORED = "DOCUMENT_RESTORED"
+    DOCUMENT_PERMANENTLY_PURGED = "DOCUMENT_PERMANENTLY_PURGED"
     INTEGRITY_VERIFICATION_FAILURE = "INTEGRITY_VERIFICATION_FAILURE"
     AUDIT_LOG_INSPECT = "AUDIT_LOG_INSPECT"
     GROUP_ACTIVITY_INSPECT = "GROUP_ACTIVITY_INSPECT"
@@ -149,6 +158,8 @@ class ActorContext:
     group_ids: frozenset[UUID]
     administered_group_ids: frozenset[UUID]
     access_path: AccessPath
+    auth_session_id: UUID | None = None
+    must_change_password: bool = False
 
     @property
     def is_authenticated(self) -> bool:

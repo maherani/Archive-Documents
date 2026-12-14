@@ -2,6 +2,52 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* Isolated Vault Dark Tokens (Slice 1: Login Page).
+     Consumed exclusively by unauthenticated dark Login Page components
+     so existing v0.1.0 light-mode authenticated panels remain unaffected. */
+  --vault-bg-canvas: #07090C;
+  --vault-surface-card: #0E1116;
+  --vault-surface-input: #1B212C;
+  --vault-border-card: rgba(255, 255, 255, 0.11);
+  --vault-border-card-fallback: #202734;
+  --vault-border-input: #2B3445;
+  --vault-border-checkbox: #3E4A5E;
+  --vault-accent-orange-start: #F26513;
+  --vault-accent-orange-end: #EA580C;
+  --vault-text-primary: #F3F6FA;
+  --vault-text-secondary: #CBD5E1;
+  --vault-text-muted: #7D8B9F;
+  --vault-error-bg: #241216;
+  --vault-error-border: #7F1D1D;
+  --vault-error-text: #FCA5A5;
+  --vault-radius-card: 24px;
+  --vault-radius-input: 12px;
+  --vault-radius-button: 12px;
+
+  /* Additive Vault Dark Tokens (Slice 2: App Shell & Vault Workspace).
+     Preserves all 17 Slice 1 Login Page tokens untouched above. */
+  --vault-workspace-canvas: #090B0F;
+  --vault-surface-primary: #0E1116;
+  --vault-surface-table-header: #12161E;
+  --vault-surface-elevated: #151A23;
+  --vault-surface-active-pill: #1B212C;
+  --vault-border-divider: #232A36;
+  --vault-workspace-text-primary: #F1F5F9;
+  --vault-workspace-text-secondary: #94A3B8;
+  --vault-workspace-text-muted: #64748B;
+  --vault-accent-orange-tint-10: rgba(242, 101, 19, 0.1);
+  --vault-accent-orange-tint-12: rgba(242, 101, 19, 0.12);
+  --vault-semantic-success: #22C55E;
+  --vault-semantic-success-tint: rgba(34, 197, 94, 0.12);
+  --vault-semantic-warning: #F59E0B;
+  --vault-semantic-warning-tint: rgba(245, 158, 11, 0.12);
+  --vault-semantic-danger: #EF4444;
+  --vault-semantic-danger-tint: rgba(239, 68, 68, 0.12);
+  --vault-semantic-info: #38BDF8;
+  --vault-semantic-info-tint: rgba(56, 189, 248, 0.12);
+}
+
 @layer base {
   html {
     direction: rtl;
@@ -16,4 +62,108 @@
 
 .tabular-cell {
   font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  .vault-canvas-aura {
+    background: radial-gradient(
+      ellipse 560px 360px at 50% 42%,
+      rgba(242, 101, 19, 0.1) 0%,
+      rgba(234, 88, 12, 0.03) 45%,
+      rgba(7, 9, 12, 0) 75%
+    );
+  }
+
+  .vault-login-card {
+    background-color: var(--vault-surface-card);
+    border: 1px solid var(--vault-border-card-fallback);
+    border-color: var(--vault-border-card);
+    border-radius: var(--vault-radius-card);
+    box-shadow:
+      0 24px 56px -8px rgba(0, 0, 0, 0.65),
+      0 -2px 28px rgba(242, 101, 19, 0.08);
+  }
+
+  .vault-logo-glow {
+    background: radial-gradient(
+      ellipse at center,
+      rgba(242, 101, 19, 0.44) 0%,
+      rgba(234, 88, 12, 0.16) 45%,
+      rgba(234, 88, 12, 0) 74%
+    );
+    filter: blur(22px);
+  }
+
+  .vault-logo-tile {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    filter:
+      drop-shadow(0 8px 14px rgba(0, 0, 0, 0.65))
+      drop-shadow(0 6px 20px rgba(242, 101, 19, 0.36));
+  }
+
+  .vault-btn-primary {
+    background: linear-gradient(
+      90deg,
+      var(--vault-accent-orange-start) 0%,
+      var(--vault-accent-orange-end) 100%
+    );
+    border-radius: var(--vault-radius-button);
+    box-shadow:
+      0 10px 26px -2px rgba(242, 101, 19, 0.42),
+      0 0 18px rgba(234, 88, 12, 0.26),
+      inset 0 1px 1.5px rgba(255, 255, 255, 0.24);
+  }
+
+  .vault-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  .vault-btn-primary:disabled {
+    opacity: 0.65;
+    box-shadow:
+      0 8px 20px -2px rgba(242, 101, 19, 0.22),
+      inset 0 1px 1px rgba(255, 255, 255, 0.16);
+  }
+
+  .vault-skeleton-shimmer {
+    background: linear-gradient(
+      90deg,
+      #151A23 25%,
+      #232B38 50%,
+      #151A23 75%
+    );
+    background-size: 200% 100%;
+    animation: vault-shimmer 1.6s linear infinite;
+  }
+
+  .vault-focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F26513]/70 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0E1116];
+  }
+
+  .vault-cta-orange {
+    background-color: var(--vault-accent-orange-start);
+    box-shadow: 0 6px 16px -2px rgba(242, 101, 19, 0.3);
+  }
+
+  .vault-cta-orange:hover:not(:disabled) {
+    background-color: var(--vault-accent-orange-end);
+  }
+}
+
+@keyframes vault-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vault-skeleton-shimmer {
+    animation: none;
+    background: var(--vault-surface-elevated);
+  }
 }

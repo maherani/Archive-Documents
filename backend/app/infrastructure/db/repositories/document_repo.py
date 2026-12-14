@@ -15,10 +15,26 @@ from dataclasses import dataclass
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, case, func, select
+from sqlalchemy import (
+    ColumnElement,
+    Date,
+    Integer,
+    Numeric,
+    SQLColumnExpression,
+    Text,
+    and_,
+    case,
+    cast,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.models import EffectivePermission, PermissionLevel
+from app.domain.unified_search import DateMatchPlan, UnifiedSearchTerm, escape_like
 from app.infrastructure.db.orm_models import (
     DocumentORM,
     DocumentSystemTagORM,
@@ -43,10 +59,133 @@ class DocumentSearchFilter:
     description_norm: str | None = None
     date_from: date | None = None
     date_to: date | None = None
+    unified_terms: tuple[UnifiedSearchTerm, ...] = ()
 
 
 def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return escape_like(value)
+
+
+def _jalali_date_sql_expr(date_column: SQLColumnExpression[date]) -> ColumnElement[str]:
+    """Build a pure PostgreSQL scalar expression formatting `date_column` as Jalali `YYYY/MM/DD`.
+
+    Implements the exact closed-form 33-year Solar Hijri algorithm matching
+    `jdatetime.GregorianToJalali` (0 mismatches across 548,229 days from 1000-01-01..2500-12-31)
+    without requiring database migrations or custom PostgreSQL functions.
+    """
+    d0 = cast(date_column - cast(literal("1600-03-20"), Date), Integer)
+    j_np = cast(func.floor(cast(d0, Numeric) / 12053), Integer)
+    # Guaranteed 0 <= r1 <= 12052, so PostgreSQL div()/mod() match Python // and % cleanly
+    # with explicit function grouping (immune to operator precedence differences).
+    r1 = cast(d0 - (12053 * j_np), Integer)
+    q1461 = cast(func.div(r1, 1461), Integer)
+    r2 = cast(func.mod(r1, 1461), Integer)
+    jy = cast(
+        979
+        + (33 * j_np)
+        + (4 * q1461)
+        + case((r2 >= 366, cast(func.div(r2 - 1, 365), Integer)), else_=0),
+        Integer,
+    )
+    doy = cast(case((r2 >= 366, cast(func.mod(r2 - 1, 365), Integer)), else_=r2), Integer)
+    jm = cast(
+        case(
+            (doy < 186, cast(func.div(doy, 31), Integer) + 1),
+            else_=cast(func.div(doy - 186, 30), Integer) + 7,
+        ),
+        Integer,
+    )
+    jd = cast(
+        case(
+            (doy < 186, cast(func.mod(doy, 31), Integer) + 1),
+            else_=cast(func.mod(doy - 186, 30), Integer) + 1,
+        ),
+        Integer,
+    )
+    return cast(
+        func.concat(
+            func.lpad(cast(jy, Text), 4, "0"),
+            literal("/"),
+            func.lpad(cast(jm, Text), 2, "0"),
+            literal("/"),
+            func.lpad(cast(jd, Text), 2, "0"),
+        ),
+        Text,
+    )
+
+
+def _build_date_term_predicates(plan: DateMatchPlan) -> list[ColumnElement[bool]]:
+    """Translate a pre-computed `DateMatchPlan` into PostgreSQL predicates on `document_date`."""
+    if not plan.is_active or plan.date_probe is None:
+        return []
+
+    predicates: list[ColumnElement[bool]] = []
+    probe_pattern = f"%{_escape_like(plan.date_probe)}%"
+
+    if plan.gregorian_mode == "range" and plan.gregorian_range is not None:
+        if plan.gregorian_range.start == plan.gregorian_range.end:
+            predicates.append(DocumentORM.document_date == plan.gregorian_range.start)
+        else:
+            predicates.append(
+                DocumentORM.document_date.between(
+                    plan.gregorian_range.start, plan.gregorian_range.end
+                )
+            )
+    elif plan.gregorian_mode == "sql_substring":
+        predicates.append(
+            func.to_char(DocumentORM.document_date, "YYYY-MM-DD").like(probe_pattern, escape="\\")
+        )
+
+    if plan.jalali_mode == "range" and plan.jalali_range is not None:
+        if plan.jalali_range.start == plan.jalali_range.end:
+            predicates.append(DocumentORM.document_date == plan.jalali_range.start)
+        else:
+            predicates.append(
+                DocumentORM.document_date.between(plan.jalali_range.start, plan.jalali_range.end)
+            )
+    elif plan.jalali_mode == "sql_substring":
+        predicates.append(
+            _jalali_date_sql_expr(DocumentORM.document_date).like(probe_pattern, escape="\\")
+        )
+
+    return predicates
+
+
+def _build_unified_term_predicate(term: UnifiedSearchTerm) -> ColumnElement[bool]:
+    """Build `(item_1 OR ... OR item_6)` strictly across the 6 canonical metadata/tag groups."""
+    branches: list[ColumnElement[bool]] = [
+        # 1. Document Number
+        DocumentORM.document_number_normalized.ilike(term.like_pattern, escape="\\"),
+        # 2. Document Source / Origin
+        DocumentORM.document_source_normalized.ilike(term.like_pattern, escape="\\"),
+        # 3. Description (normalized mirror already collapses internal spaces & keeps U+200C)
+        and_(
+            DocumentORM.description_normalized.is_not(None),
+            DocumentORM.description_normalized.ilike(term.like_pattern, escape="\\"),
+        ),
+    ]
+
+    # 4. Classification Level (indexed IN when bilingual alias matches)
+    if term.matched_classifications:
+        branches.append(DocumentORM.classification_level.in_(term.matched_classifications))
+
+    # 5. Document Date (Jalali YYYY/MM/DD & Gregorian YYYY-MM-DD; omitted for non-date terms)
+    branches.extend(_build_date_term_predicates(term.date_plan))
+
+    # 6. Locked System Tags (correlated EXISTS preserves 1-row-per-document cardinality)
+    branches.append(
+        exists(
+            select(1)
+            .select_from(DocumentSystemTagORM)
+            .join(SystemTagORM, SystemTagORM.id == DocumentSystemTagORM.tag_id)
+            .where(
+                DocumentSystemTagORM.document_id == DocumentORM.id,
+                SystemTagORM.label_normalized.ilike(term.like_pattern, escape="\\"),
+            )
+        )
+    )
+
+    return or_(*branches)
 
 
 def _rank_to_effective(rank: int | None) -> EffectivePermission:
@@ -95,6 +234,9 @@ def _build_metadata_and_tag_filters(criteria: DocumentSearchFilter) -> list[Colu
             )
         )
         filters.append(DocumentORM.id.in_(tag_subq))
+
+    for term in criteria.unified_terms:
+        filters.append(_build_unified_term_predicate(term))
 
     return filters
 

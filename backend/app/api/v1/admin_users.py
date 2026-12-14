@@ -15,7 +15,9 @@ from app.api.deps import (
     get_db_session,
 )
 from app.api.v1.schemas_identity_groups import (
-    PaginatedUsers,
+    AdminUserListItemResponse,
+    CurrentUserGroupItem,
+    PaginatedAdminUsers,
     PaginationMeta,
     UserCreateRequest,
     UserResponse,
@@ -29,7 +31,7 @@ from app.domain.models import ActorContext
 router = APIRouter(prefix="/admin/users", tags=["AdminUsersAndGroups"])
 
 
-@router.get("", response_model=PaginatedUsers)
+@router.get("", response_model=PaginatedAdminUsers)
 async def list_users(
     actor: Annotated[ActorContext, Depends(get_current_actor)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
@@ -38,18 +40,39 @@ async def list_users(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     search: Annotated[str | None, Query(max_length=150)] = None,
-) -> PaginatedUsers:
-    """List user accounts (Super Admin only; non-Super-Admin receives 403 FORBIDDEN)."""
+) -> PaginatedAdminUsers:
+    """List user accounts with batched 0..N group membership summaries (Super Admin only)."""
     service = UserGroupService(audit_service=audit_service, authz_service=authz_service)
-    users, total_items = await service.list_users(
+    users, groups_map, total_items = await service.list_users_with_groups(
         session,
         actor,
         page=page,
         page_size=page_size,
         search=search,
     )
-    return PaginatedUsers(
-        items=[UserResponse.model_validate(u) for u in users],
+    items = [
+        AdminUserListItemResponse(
+            id=u.id,
+            external_subject=u.external_subject,
+            username=u.username,
+            display_name=u.display_name,
+            email=u.email,
+            is_super_admin=u.is_super_admin,
+            is_active=u.is_active,
+            created_at=u.created_at,
+            groups=[
+                CurrentUserGroupItem(
+                    id=g.group_id,
+                    name=g.name,
+                    is_group_admin=g.is_group_admin,
+                )
+                for g in groups_map.get(u.id, [])
+            ],
+        )
+        for u in users
+    ]
+    return PaginatedAdminUsers(
+        items=items,
         pagination=PaginationMeta.build(page=page, page_size=page_size, total_items=total_items),
     )
 

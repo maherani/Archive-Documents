@@ -20,8 +20,13 @@ from app.infrastructure.logging_redaction import install_redaction_filter
 
 
 async def _run_bootstrap() -> int:
-    install_redaction_filter()
     settings = load_settings()
+    extra_secrets = (
+        (settings.bootstrap_super_admin_password,)
+        if settings.bootstrap_super_admin_password
+        else ()
+    )
+    install_redaction_filter(extra_secrets=extra_secrets)
     db_manager = DatabaseSessionManager.from_runtime_settings(settings)
     try:
         audit_service = AuditService(db_manager.session_factory)
@@ -32,6 +37,7 @@ async def _run_bootstrap() -> int:
                 external_subject=settings.bootstrap_super_admin_subject,
                 username=settings.bootstrap_super_admin_username,
                 display_name=settings.bootstrap_super_admin_display_name,
+                initial_password=settings.bootstrap_super_admin_password or None,
             )
         status = "CREATED" if result.created else "NOOP"
         print(

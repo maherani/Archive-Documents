@@ -185,6 +185,17 @@ class PaginatedUsers(BaseModel):
     pagination: PaginationMeta
 
 
+class AdminUserListItemResponse(UserResponse):
+    """Additive user list item returned solely by GET /api/v1/admin/users with batched groups."""
+
+    groups: list[CurrentUserGroupItem] = Field(default_factory=list)
+
+
+class PaginatedAdminUsers(BaseModel):
+    items: list[AdminUserListItemResponse]
+    pagination: PaginationMeta
+
+
 class PaginatedGroups(BaseModel):
     items: list[GroupResponse]
     pagination: PaginationMeta

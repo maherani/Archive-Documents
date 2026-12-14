@@ -49,6 +49,8 @@ _PEM_PRIVATE_KEY_RE = re.compile(
 _KV_SECRET_RE = re.compile(
     r"(?i)\b(password|passwd|secret|access_token|refresh_token|id_token|api_key)\s*[:=]\s*([^\s,;\"'}]+)"
 )
+_SCRYPT_HASH_RE = re.compile(r"scrypt\$v=\d+\$[^\s,;\"']+")
+_OPAQUE_SESSION_RE = re.compile(r"\bavs_[A-Za-z0-9_-]{16,}\b")
 
 
 def _is_sensitive_key(key: str) -> bool:
@@ -64,6 +66,8 @@ def redact_string(value: str, *, extra_secrets: Iterable[str] = ()) -> str:
     result = _HEADER_LINE_RE.sub(lambda m: f"{m.group(1)}: {REDACTED}", result)
     result = _PG_DSN_PASS_RE.sub(lambda m: f"{m.group(1)}{REDACTED}{m.group(3)}", result)
     result = _KV_SECRET_RE.sub(lambda m: f"{m.group(1)}={REDACTED}", result)
+    result = _SCRYPT_HASH_RE.sub(REDACTED, result)
+    result = _OPAQUE_SESSION_RE.sub(REDACTED, result)
 
     for secret in extra_secrets:
         if secret and len(secret) >= 6 and secret in result:

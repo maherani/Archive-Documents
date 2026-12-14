@@ -1,0 +1,253 @@
+# Slice-Local Additive Contract Delta — Slice 7: Super-Admin-Only Two-Stage Document Deletion
+#
+# Governance Notice (FR-012):
+#   - `specs/001-core-archival-vault/contracts/openapi.yaml` is strictly FROZEN and MUST NOT be edited.
+#   - Every operation below is intentionally EXCLUDED from the generated public schema
+#     (`include_in_schema=False`), so the locked cardinality of 30 paths / 37 operations is preserved.
+#   - No `DELETE` verb is introduced anywhere. `/documents/{document_id}` and
+#     `/documents/{document_id}/versions` remain without a `delete` operation (FR-023 of the core contract).
+#   - This file is a governance artifact only; no automated test loads it.
+#
+# Access rule (D1): every operation requires an authenticated SUPER_ADMIN. Any other authenticated actor
+# receives `403 FORBIDDEN` BEFORE the request body or the target document is examined, and a fail-closed
+# `AUTHZ_DENIED` audit record is committed. Unauthenticated callers receive `401 UNAUTHORIZED`.
+#
+# Audit rule (D4): every mutation writes its audit record in the same transaction; any audit persistence
+# failure returns `503 AUDIT_UNAVAILABLE` with zero database mutation and zero physical file deletion.
+
+openapi: 3.1.0
+info:
+  title: Archive-Documents Core API — Slice 7 Document Lifecycle Contract Delta
+  version: 0.1.0-slice7-delta
+  description: >
+    Hidden (non-public-schema) Super Admin routes implementing the two-stage document lifecycle:
+    Stage 1 audited soft delete into a Recycle Bin with restore, and Stage 2 controlled permanent purge.
+
+x-hidden-from-generated-schema: true
+
+paths:
+  /admin/documents/{document_id}/soft-delete:
+    post:
+      tags: [AdminDocumentLifecycle]
+      summary: Move an ACTIVE document to the Recycle Bin (Stage 1).
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SoftDeleteRequest" }
+      responses:
+        "200":
+          description: Document is now SOFT_DELETED; physical files and version rows are untouched.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecycleBinItem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`DOCUMENT_ALREADY_SOFT_DELETED`."
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/AuditUnavailable" }
+
+  /admin/documents/recycle-bin:
+    get:
+      tags: [AdminDocumentLifecycle]
+      summary: List SOFT_DELETED documents, newest deletion first.
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Deterministic order `deleted_at DESC, id ASC`; a fail-closed listing audit is committed before responding.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PaginatedRecycleBin" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/AuditUnavailable" }
+
+  /admin/documents/{document_id}/restore:
+    post:
+      tags: [AdminDocumentLifecycle]
+      summary: Restore a SOFT_DELETED document to its original folder (Q3 = A).
+      description: >
+        Reactivates the document, atomically rebuilds its locked System Tags from the folder's current path,
+        and returns non-blocking warnings when the folder path changed or the folder has no group grants.
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RestoreRequest" }
+      responses:
+        "200":
+          description: Document is ACTIVE again and immediately visible to authorized users.
+          content: { application/json: { schema: { $ref: "#/components/schemas/RestoreResult" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`DOCUMENT_NOT_SOFT_DELETED` or `ORIGINAL_FOLDER_UNAVAILABLE` (zero mutation)."
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/AuditUnavailable" }
+
+  /admin/documents/{document_id}/permanent-purge:
+    post:
+      tags: [AdminDocumentLifecycle]
+      summary: Permanently purge a SOFT_DELETED document (Stage 2, Q1 = A — immediately eligible).
+      description: >
+        Requires dual confirmation (exact `confirm_document_number`) and a mandatory reason. Removes the document,
+        its version rows and tag bindings in one transaction together with the audit record; only after commit are
+        unreferenced physical files removed. All audit history is preserved.
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PermanentPurgeRequest" }
+      responses:
+        "200":
+          description: Purge committed; summary of physical cleanup returned.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PurgeResult" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`DOCUMENT_NOT_SOFT_DELETED` (Stage 1 is mandatory)."
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/AuditUnavailable" }
+
+components:
+  parameters:
+    DocumentId:
+      name: document_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Unauthorized:
+      description: Missing, invalid or expired Bearer token (`UNAUTHORIZED`).
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+    Forbidden:
+      description: Caller is not SUPER_ADMIN (`FORBIDDEN`); evaluated before body parsing and document lookup.
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+    NotFound:
+      description: Unknown or already purged document (`NOT_FOUND`) — reachable by SUPER_ADMIN only.
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+    ValidationError:
+      description: "`VALIDATION_ERROR` — blank/over-length reason or note, malformed body, or confirmation mismatch."
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+    AuditUnavailable:
+      description: Fail-closed mandatory audit persistence failure (`AUDIT_UNAVAILABLE`); zero mutation, zero file deletion.
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        request_id: { type: string }
+
+    SoftDeleteRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500, description: Trimmed; blank is rejected. }
+
+    RestoreRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        note: { type: [string, "null"], maxLength: 500 }
+
+    PermanentPurgeRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, confirm_document_number]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        confirm_document_number:
+          type: string
+          description: Must equal the document number exactly after trimming (no case folding, no substring match).
+
+    RecycleBinItem:
+      type: object
+      required:
+        - id
+        - folder_id
+        - folder_name
+        - document_number
+        - document_source
+        - classification_level
+        - document_date
+        - document_date_jalali
+        - current_version_number
+        - version_count
+        - deleted_at
+        - deleted_by_user_id
+        - deletion_reason
+      properties:
+        id: { type: string, format: uuid }
+        folder_id: { type: string, format: uuid }
+        folder_name: { type: string }
+        folder_path: { type: [string, "null"], description: Root-first path captured at Stage 1. }
+        document_number: { type: string }
+        document_source: { type: string }
+        classification_level: { type: string, enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED] }
+        document_date: { type: string, format: date }
+        document_date_jalali: { type: string }
+        current_version_number: { type: integer }
+        version_count: { type: integer }
+        deleted_at: { type: string, format: date-time }
+        deleted_by_user_id: { type: string, format: uuid }
+        deleted_by_display_name: { type: [string, "null"] }
+        deletion_reason: { type: string }
+
+    PaginatedRecycleBin:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RecycleBinItem" }
+        pagination:
+          type: object
+          required: [page, page_size, total_items, total_pages]
+          properties:
+            page: { type: integer }
+            page_size: { type: integer }
+            total_items: { type: integer }
+            total_pages: { type: integer }
+
+    RestoreResult:
+      type: object
+      required: [document, warnings]
+      properties:
+        document:
+          type: object
+          description: Existing `DocumentResponse` shape (`effective_permission` is `ADMIN` for Super Admin).
+        warnings:
+          type: array
+          items:
+            type: string
+            enum: [FOLDER_PATH_CHANGED, FOLDER_HAS_NO_GROUP_PERMISSIONS]
+
+    PurgeResult:
+      type: object
+      required: [document_id, document_number, purged_version_count, blobs_removed, blobs_retained_shared, blobs_failed]
+      properties:
+        document_id: { type: string, format: uuid }
+        document_number: { type: string }
+        purged_version_count: { type: integer }
+        blobs_removed: { type: integer }
+        blobs_retained_shared: { type: integer }
+        blobs_failed: { type: integer }

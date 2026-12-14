@@ -1,0 +1,196 @@
+openapi: 3.1.0
+info:
+  title: Archive-Documents Slice 9 — Deep Folder Hierarchy Tree Contract Delta
+  version: 0.9.0-slice9-delta
+  description: >
+    Slice-local contract delta for Feature 002 Slice 9 (`F1`–`F4`).
+    Both read-only hierarchical folder-tree routes documented below are mounted in FastAPI
+    with `include_in_schema=False` (inside `backend/app/api/v1/folder_trees.py`) so the frozen
+    Feature 001 OpenAPI specification (`specs/001-core-archival-vault/contracts/openapi.yaml`)
+    and live generated FastAPI OpenAPI schema remain strictly locked at 30 paths / 37 operations.
+    All existing locked contracts (`GET /api/v1/folders`, `POST /api/v1/admin/folders`,
+    `PATCH /api/v1/admin/folders/{folder_id}`, `POST /api/v1/folder-requests`,
+    `POST /api/v1/admin/folder-requests/{request_id}/approve`, 6-key `FolderResponse`, and
+    12-key `FolderRequestResponse`) remain 100% unmodified.
+servers:
+  - url: /api/v1
+    description: Versioned Archive-Documents API prefix
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        Accepts either an opaque server-stored local session token (`avs_*`) or a signed
+        enterprise OIDC/JWT Bearer token. Sessions with `must_change_password = true` are
+        rejected deterministically with HTTP 403 `PASSWORD_CHANGE_REQUIRED`.
+  parameters:
+    GroupIdParam:
+      name: group_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+    FolderTreeNodeResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - parent_id
+        - name
+        - depth
+        - child_count
+        - path_segments
+        - system_tags
+        - effective_permission
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        parent_id:
+          type: ["string", "null"]
+          format: uuid
+          description: >
+            Direct parent folder UUID within the returned tree; `null` for vault root folders
+            (Super Admin tree) or top-level authorized entry folders whose parent is outside
+            the group's authorized scope (Group Admin tree, preventing existence leakage).
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        depth:
+          type: integer
+          minimum: 0
+          description: 0-based nesting depth relative to the returned tree root/entry level.
+        child_count:
+          type: integer
+          minimum: 0
+          description: Count of active direct children included within the returned authorized tree (`0` = leaf).
+        path_segments:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Ordered folder names from tree entry root to this folder inclusive (zero unauthorized ancestor names).
+        system_tags:
+          type: array
+          items:
+            type: string
+          description: Ordered root-first locked ancestor System Tags matching `FolderResponse.system_tags`.
+        effective_permission:
+          type: string
+          enum: [READ, WRITE, ADMIN]
+        created_at:
+          type: string
+          format: date-time
+    FolderTreeResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total_items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FolderTreeNodeResponse"
+          description: Active folders across arbitrary depth ordered in deterministic iterative DFS pre-order.
+        total_items:
+          type: integer
+          minimum: 0
+  responses:
+    UnauthorizedError:
+      description: Missing, invalid, expired, or revoked Bearer credentials (`AUTH_FAILURE` audited fail-closed)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ForbiddenError:
+      description: Caller lacks required role (`SUPER_ADMIN_REQUIRED`) or has `must_change_password = true` (`PASSWORD_CHANGE_REQUIRED`); `AUTHZ_DENIED` audited fail-closed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFoundError:
+      description: Uniform zero-existence-leakage 404 when caller is not the dedicated Group Admin of `group_id` (`GROUP_ADMIN_SCOPE_DENIED`); `AUTHZ_DENIED` audited fail-closed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    AuditUnavailableError:
+      description: Fail-closed HTTP 503 when immutable `audit_logs` persistence is unavailable (zero folder nodes returned)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+paths:
+  /admin/folders/tree:
+    get:
+      tags: [Folders]
+      summary: Full vault folder hierarchy tree across all depths (Super Admin only; hidden route)
+      description: >
+        Returns every active folder across arbitrary nesting depth in deterministic iterative
+        DFS pre-order (`parent` followed immediately by children sorted by `name_normalized ASC, id ASC`).
+        Enforces `require_super_admin` (`403 FORBIDDEN` + `AUTHZ_DENIED` for all non-Super-Admins)
+        and commits fail-closed `DOCUMENT_LIST_SEARCH` (`target_type=FOLDER`) prior to returning.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Complete vault folder hierarchy tree
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderTreeResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"
+
+  /group-admin/groups/{group_id}/folders/tree:
+    get:
+      tags: [GroupAdminOversight]
+      summary: Strictly single-group authorized folder hierarchy tree across all depths (dedicated Group Admin only; hidden route)
+      description: >
+        Returns every active folder and descendant subfolder across arbitrary nesting depth
+        where `group_id` holds direct or downward-inherited (`folder_closure`) `READ` or `WRITE`
+        permission, ordered in deterministic iterative DFS pre-order. Excludes all folders from
+        other groups (even for multi-group or dual-role accounts) and strips unauthorized parent
+        IDs/names from entry nodes (`parent_id = null`, `depth = 0`, `path_segments = [name]`).
+        Enforces `require_group_admin` (uniform `404 NOT_FOUND` + `AUTHZ_DENIED` for any caller
+        not the assigned `group_admin_user_id` of `group_id`) and commits fail-closed
+        `GROUP_ACTIVITY_INSPECT` (`target_type=GROUP`, `target_id=group_id`) prior to returning.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/GroupIdParam"
+      responses:
+        "200":
+          description: Single-group authorized folder hierarchy tree across all depths
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderTreeResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "503":
+          $ref: "#/components/responses/AuditUnavailableError"

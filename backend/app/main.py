@@ -27,6 +27,7 @@ from app.domain.ports.identity import TokenVerifier
 from app.domain.ports.storage import StorageBackend
 from app.infrastructure.auth.dev_issuer import DevLocalJwtIssuer
 from app.infrastructure.auth.oidc_verifier import OidcJwtTokenVerifier
+from app.infrastructure.auth.rate_limiter import LoginRateLimiter
 from app.infrastructure.db.session import DatabaseSessionManager
 from app.infrastructure.logging_redaction import install_redaction_filter
 from app.infrastructure.storage.local_isolated import LocalIsolatedStorageBackend
@@ -51,6 +52,7 @@ def create_app(
             extra_secrets=(
                 active_settings.database_url,
                 active_settings.database_migration_url or "",
+                active_settings.bootstrap_super_admin_password,
             )
         )
 
@@ -84,6 +86,11 @@ def create_app(
         app.state.token_verifier = active_verifier
         app.state.audit_service = AuditService(db_manager.session_factory)
         app.state.authorization_service = AuthorizationService()
+        app.state.login_rate_limiter = LoginRateLimiter(
+            window_seconds=active_settings.auth_rate_limit_window_seconds,
+            ip_max_requests=active_settings.auth_rate_limit_ip_max_requests,
+            username_max_requests=active_settings.auth_rate_limit_username_max_requests,
+        )
 
         try:
             yield
