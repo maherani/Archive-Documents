@@ -542,6 +542,15 @@ export class ArchiveApiClient {
     return this.requestJson<PaginatedResponse<FolderResponse>>(`/folders${suffix}`);
   }
 
+  listUserFolderTree(params?: { writable_only?: boolean }): Promise<FolderTreeResponse> {
+    const qs = new URLSearchParams();
+    if (params?.writable_only) {
+      qs.set("writable_only", "true");
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<FolderTreeResponse>(`/folders/tree${suffix}`);
+  }
+
   listAdminFolderTree(): Promise<FolderTreeResponse> {
     return this.requestJson<FolderTreeResponse>("/admin/folders/tree");
   }

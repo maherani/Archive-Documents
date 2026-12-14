@@ -5,6 +5,7 @@ import {
   ArchiveApiClient,
   type ChangePasswordResponse,
   type FolderResponse,
+  type FolderTreeNodeResponse,
   type MeResponse,
 } from "./api/client";
 import { clearStoredToken, readStoredToken, writeStoredToken } from "./auth/tokenStorage";
@@ -22,6 +23,7 @@ import {
   formatAuthErrorMessage,
   SESSION_EXPIRED_MESSAGE,
 } from "./utils/authPassword";
+import { buildFolderBreadcrumbTrail, normalizeFolderTreeNodes } from "./utils/folderTree";
 import { validateAndParseUnifiedSearch } from "./utils/unifiedSearch";
 
 interface QuickSearchSignal {
@@ -60,7 +62,9 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
   );
   const [activeView, setActiveView] = useState<ActiveView>("vault");
   const [breadcrumbs, setBreadcrumbs] = useState<FolderResponse[]>([]);
-  const [sidebarFolders, setSidebarFolders] = useState<FolderResponse[]>([]);
+  const [sidebarFolders, setSidebarFolders] = useState<
+    Array<FolderResponse | FolderTreeNodeResponse>
+  >([]);
   const [vaultTotalCount, setVaultTotalCount] = useState<number | null>(null);
   const [quickSearchQuery, setQuickSearchQuery] = useState<string>("");
   const [quickSearchError, setQuickSearchError] = useState<string | null>(null);
@@ -268,10 +272,19 @@ export const App: React.FC<AppProps> = ({ apiClient, initialMe = null }) => {
     setBreadcrumbs((prev) => prev.slice(0, index + 1));
   }, []);
 
-  const handleSelectSidebarFolder = useCallback((folder: FolderResponse | null) => {
-    setActiveView("vault");
-    setBreadcrumbs(folder ? [folder] : []);
-  }, []);
+  const handleSelectSidebarFolder = useCallback(
+    (folder: FolderResponse | null) => {
+      setActiveView("vault");
+      if (!folder) {
+        setBreadcrumbs([]);
+        return;
+      }
+      const normalized = normalizeFolderTreeNodes(sidebarFolders);
+      const trail = buildFolderBreadcrumbTrail(normalized, folder.id);
+      setBreadcrumbs(trail.length > 0 ? trail : [folder]);
+    },
+    [sidebarFolders],
+  );
 
   const handleQuickSearchQueryChange = useCallback((value: string) => {
     setQuickSearchQuery(value);

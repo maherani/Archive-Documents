@@ -9,6 +9,7 @@ import {
   type DocumentUploadInput,
   type DocumentVersionResponse,
   type FolderResponse,
+  type FolderTreeNodeResponse,
   type MeResponse,
   type PaginationMeta,
 } from "../api/client";
@@ -31,6 +32,11 @@ import { VaultDocumentsTable } from "../components/VaultDocumentsTable";
 import { VaultFilterBar } from "../components/VaultFilterBar";
 import { VaultToolbar } from "../components/VaultToolbar";
 import { canManageDocumentLifecycle } from "../utils/documentLifecycle";
+import {
+  filterWritableTreeNodes,
+  formatFolderHierarchyPath,
+  normalizeFolderTreeNodes,
+} from "../utils/folderTree";
 import { deriveDocumentFolderPath } from "../utils/inspectorFormatters";
 import {
   type JalaliRangeValidation,
@@ -54,8 +60,8 @@ interface VaultPanelPageProps {
   /** Controlled folder breadcrumb trail synchronized with TopHeaderBar and SidebarNav. */
   breadcrumbs?: FolderResponse[];
   onBreadcrumbsChange?: React.Dispatch<React.SetStateAction<FolderResponse[]>>;
-  /** Publishes authorized root folders to SidebarNav without issuing duplicate API calls. */
-  onSidebarFoldersChange?: (folders: FolderResponse[]) => void;
+  /** Publishes authorized folders (or complete authorized tree) to SidebarNav without duplicate API calls. */
+  onSidebarFoldersChange?: (folders: Array<FolderResponse | FolderTreeNodeResponse>) => void;
   /** Publishes total authorized documents count to SidebarNav badge (`tabular-nums`). */
   onVaultTotalCountChange?: (totalCount: number | null) => void;
   /** Monotonic quick-search submission signal dispatched from TopHeaderBar (`Ctrl+K`). */
@@ -99,6 +105,8 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
 
   const [folders, setFolders] = useState<FolderResponse[]>([]);
   const [writableFoldersCatalog, setWritableFoldersCatalog] = useState<FolderResponse[]>([]);
+  const [authorizedFolderTree, setAuthorizedFolderTree] = useState<FolderTreeNodeResponse[]>([]);
+  const [hasLoadedUserTree, setHasLoadedUserTree] = useState<boolean>(false);
   const [folderPagination, setFolderPagination] = useState<PaginationMeta | undefined>();
   const [foldersLoading, setFoldersLoading] = useState(false);
   const [foldersError, setFoldersError] = useState<string | null>(null);
@@ -145,13 +153,35 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
   // Monotonic request-sequence guards preventing stale out-of-order responses from overwriting newer filters or documents.
   const docsRequestSeqRef = useRef<number>(0);
   const foldersRequestSeqRef = useRef<number>(0);
+  const userTreeRequestSeqRef = useRef<number>(0);
+  const hasLoadedUserTreeRef = useRef<boolean>(false);
   const inspectorRequestSeqRef = useRef<number>(0);
   const lastHandledQuickSearchSeqRef = useRef<number>(quickSearchSignal?.seq ?? 0);
 
   const activeFolder = breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1] : null;
   const canManageLifecycle = canManageDocumentLifecycle(me);
-  const activeBreadcrumbPath =
-    breadcrumbs.length > 0 ? breadcrumbs.map((crumb) => crumb.name).join(" / ") : null;
+  const normalizedAuthorizedTree = useMemo(
+    () => normalizeFolderTreeNodes(authorizedFolderTree),
+    [authorizedFolderTree],
+  );
+  const activeBreadcrumbPath = useMemo(() => {
+    if (!activeFolder) {
+      return null;
+    }
+    if (breadcrumbs.length > 1) {
+      return breadcrumbs.map((crumb) => crumb.name).join(" / ");
+    }
+    const matched = normalizedAuthorizedTree.find((node) => node.id === activeFolder.id);
+    return matched ? formatFolderHierarchyPath(matched) : activeFolder.name;
+  }, [activeFolder, breadcrumbs, normalizedAuthorizedTree]);
+
+  const effectiveWritableFoldersCatalog = useMemo<Array<FolderResponse | FolderTreeNodeResponse>>(
+    () =>
+      hasLoadedUserTree
+        ? filterWritableTreeNodes(normalizedAuthorizedTree)
+        : writableFoldersCatalog,
+    [hasLoadedUserTree, normalizedAuthorizedTree, writableFoldersCatalog],
+  );
 
   const canCreateSubfolder =
     me.user.is_super_admin && typeof client.createFolderDirect === "function";
@@ -175,10 +205,36 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
       computeUploadCapability({
         activeFolder,
         breadcrumbs,
-        writableFoldersCatalog,
+        writableFoldersCatalog: effectiveWritableFoldersCatalog,
       }),
-    [activeFolder, breadcrumbs, writableFoldersCatalog],
+    [activeFolder, breadcrumbs, effectiveWritableFoldersCatalog],
   );
+
+  const loadUserFolderTree = useCallback(async () => {
+    if (typeof client.listUserFolderTree !== "function") {
+      return;
+    }
+    const seq = ++userTreeRequestSeqRef.current;
+    try {
+      const res = await client.listUserFolderTree();
+      if (seq !== userTreeRequestSeqRef.current) {
+        return;
+      }
+      hasLoadedUserTreeRef.current = true;
+      setHasLoadedUserTree(true);
+      setAuthorizedFolderTree(res.items);
+      if (onSidebarFoldersChange) {
+        onSidebarFoldersChange(res.items);
+      }
+    } catch (err) {
+      if (seq !== userTreeRequestSeqRef.current) {
+        return;
+      }
+      if (err instanceof ApiClientError && err.status === 401 && onUnauthorized) {
+        onUnauthorized(err.persianMessage);
+      }
+    }
+  }, [client, onSidebarFoldersChange, onUnauthorized]);
 
   const loadFolders = useCallback(
     async (parentId?: string, page = 1) => {
@@ -193,7 +249,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
         setFolders(res.items);
         setFolderPagination(res.pagination);
         setWritableFoldersCatalog((prev) => mergeWritableFoldersCatalog(prev, res.items));
-        if (!parentId && page === 1 && onSidebarFoldersChange) {
+        if (!parentId && page === 1 && !hasLoadedUserTreeRef.current && onSidebarFoldersChange) {
           onSidebarFoldersChange(res.items);
         }
       } catch (err) {
@@ -319,6 +375,10 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
       descriptionFilter,
     ],
   );
+
+  useEffect(() => {
+    void loadUserFolderTree();
+  }, [loadUserFolderTree]);
 
   useEffect(() => {
     void loadFolders(activeFolder?.id, 1);
@@ -541,7 +601,7 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
         ? `زیرپوشه «${payload.name}» با موفقیت در مسیر فعلی ایجاد شد.`
         : `پوشه «${payload.name}» با موفقیت در سطح ریشه ایجاد شد.`,
     );
-    await loadFolders(activeFolder?.id, 1);
+    await Promise.all([loadFolders(activeFolder?.id, 1), loadUserFolderTree()]);
   };
 
   const handleVaultRequestSubfolder = async (payload: {
@@ -803,14 +863,15 @@ export const VaultPanelPage: React.FC<VaultPanelPageProps> = ({
           }
           folderName={
             uploadCapability.mode === "active_folder"
-              ? uploadCapability.targetFolder?.name
+              ? (activeBreadcrumbPath ?? uploadCapability.targetFolder?.name)
               : undefined
           }
           writableFolders={
             uploadCapability.mode === "select_folder"
               ? uploadCapability.selectableFolders
-              : undefined
+              : effectiveWritableFoldersCatalog
           }
+          authorizedFolderTree={hasLoadedUserTree ? authorizedFolderTree : undefined}
           onClose={() => setShowUploadModal(false)}
           onSubmit={handleUploadSubmit}
           onUnauthorized={onUnauthorized}

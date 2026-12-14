@@ -1,11 +1,21 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 import type { FolderResponse, MeResponse } from "../api/client";
+import {
+  buildFolderBreadcrumbTrail,
+  computeClampedIndentPx,
+  formatFolderHierarchyPath,
+  getVisibleTreeNodes,
+  normalizeFolderTreeNodes,
+  type FolderLike,
+} from "../utils/folderTree";
 import { toPersianDigits } from "../utils/persian";
 import { isWritablePermission } from "../utils/vaultPermissions";
 import { BrandLogoSlot } from "./BrandLogoSlot";
 import type { ActiveView } from "./SidebarNav";
 import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
   CloseIcon,
   FolderIcon,
   FolderOpenIcon,
@@ -18,7 +28,7 @@ export interface MobileNavDrawerProps {
   me: MeResponse;
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
-  sidebarFolders: readonly FolderResponse[];
+  sidebarFolders: readonly FolderLike[];
   activeFolderId: string | null;
   onSelectSidebarFolder: (folder: FolderResponse | null) => void;
   vaultTotalCount: number | null;
@@ -45,6 +55,56 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = ({
   const isGroupAdmin = me.administered_group_ids.length > 0;
   const isSuperAdmin = me.user.is_super_admin;
   const hasAdminAccess = isGroupAdmin || isSuperAdmin;
+
+  const normalizedFolders = useMemo(
+    () => normalizeFolderTreeNodes(sidebarFolders),
+    [sidebarFolders],
+  );
+  const hasNestedFolders = useMemo(
+    () => normalizedFolders.some((node) => node.child_count > 0 || node.depth > 0),
+    [normalizedFolders],
+  );
+  const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (!activeFolderId || normalizedFolders.length === 0) {
+      return;
+    }
+    const trail = buildFolderBreadcrumbTrail(normalizedFolders, activeFolderId);
+    if (trail.length <= 1) {
+      return;
+    }
+    setCollapsedFolderIds((prev) => {
+      if (prev.size === 0) {
+        return prev;
+      }
+      let changed = false;
+      const next = new Set(prev);
+      for (let i = 0; i < trail.length - 1; i += 1) {
+        if (next.delete(trail[i].id)) {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeFolderId, normalizedFolders]);
+
+  const visibleFolders = useMemo(
+    () => getVisibleTreeNodes(normalizedFolders, collapsedFolderIds),
+    [collapsedFolderIds, normalizedFolders],
+  );
+
+  const toggleFolderCollapse = (folderId: string) => {
+    setCollapsedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderId)) {
+        next.delete(folderId);
+      } else {
+        next.add(folderId);
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -171,38 +231,100 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = ({
                 <span className="truncate">ریشه پوشه‌های مجاز</span>
               </button>
 
-              {sidebarFolders.map((folder) => {
+              {visibleFolders.map((folder) => {
                 const isSelected = activeView === "vault" && activeFolderId === folder.id;
                 const writable = isWritablePermission(folder.effective_permission);
-                return (
-                  <button
-                    key={folder.id}
-                    type="button"
-                    onClick={() => onSelectSidebarFolder(folder)}
-                    className={`flex h-[34px] w-full items-center justify-between gap-2 rounded-[8px] pl-2 pr-[18px] text-right text-[12px] transition vault-focus-ring ${
-                      isSelected
-                        ? "bg-[var(--vault-surface-active-pill)] font-semibold text-[var(--vault-workspace-text-primary)]"
-                        : "text-[var(--vault-workspace-text-secondary)] hover:bg-[var(--vault-surface-elevated)] hover:text-[var(--vault-workspace-text-primary)]"
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      {isSelected ? (
-                        <FolderOpenIcon className="h-3.5 w-3.5 shrink-0 text-[#F26513]" />
-                      ) : (
-                        <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-workspace-text-muted)]" />
-                      )}
-                      <span className="truncate">{folder.name}</span>
-                    </span>
-                    <span
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium ${
-                        writable
-                          ? "bg-[var(--vault-semantic-success-tint)] text-[var(--vault-semantic-success)]"
-                          : "bg-[var(--vault-surface-elevated)] text-[var(--vault-workspace-text-muted)]"
+                const fullPath = formatFolderHierarchyPath(folder);
+
+                if (!hasNestedFolders) {
+                  return (
+                    <button
+                      key={folder.id}
+                      type="button"
+                      onClick={() => onSelectSidebarFolder(folder)}
+                      title={fullPath}
+                      className={`flex h-[34px] w-full items-center justify-between gap-2 rounded-[8px] pl-2 pr-[18px] text-right text-[12px] transition vault-focus-ring ${
+                        isSelected
+                          ? "bg-[var(--vault-surface-active-pill)] font-semibold text-[var(--vault-workspace-text-primary)]"
+                          : "text-[var(--vault-workspace-text-secondary)] hover:bg-[var(--vault-surface-elevated)] hover:text-[var(--vault-workspace-text-primary)]"
                       }`}
                     >
-                      {writable ? "نوشتن" : "خواندن"}
-                    </span>
-                  </button>
+                      <span className="flex min-w-0 items-center gap-2">
+                        {isSelected ? (
+                          <FolderOpenIcon className="h-3.5 w-3.5 shrink-0 text-[#F26513]" />
+                        ) : (
+                          <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-workspace-text-muted)]" />
+                        )}
+                        <span className="truncate">{folder.name}</span>
+                      </span>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium ${
+                          writable
+                            ? "bg-[var(--vault-semantic-success-tint)] text-[var(--vault-semantic-success)]"
+                            : "bg-[var(--vault-surface-elevated)] text-[var(--vault-workspace-text-muted)]"
+                        }`}
+                      >
+                        {writable ? "نوشتن" : "خواندن"}
+                      </span>
+                    </button>
+                  );
+                }
+
+                const isCollapsed = collapsedFolderIds.has(folder.id);
+                const indentPx = computeClampedIndentPx(folder.depth, true);
+
+                return (
+                  <div
+                    key={folder.id}
+                    className="flex min-w-0 items-center gap-0.5"
+                    style={{ paddingRight: `${indentPx}px` }}
+                  >
+                    {folder.child_count > 0 ? (
+                      <button
+                        type="button"
+                        aria-label={isCollapsed ? "باز کردن زیرپوشه‌ها" : "بستن زیرپوشه‌ها"}
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleFolderCollapse(folder.id)}
+                        className="flex h-6 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--vault-workspace-text-muted)] transition hover:bg-[var(--vault-surface-elevated)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                      >
+                        {isCollapsed ? (
+                          <ChevronLeftIcon className="h-3 w-3" />
+                        ) : (
+                          <ChevronDownIcon className="h-3 w-3" />
+                        )}
+                      </button>
+                    ) : (
+                      <span aria-hidden="true" className="h-6 w-5 shrink-0" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectSidebarFolder(folder)}
+                      title={fullPath}
+                      className={`flex h-[34px] min-w-0 flex-1 items-center justify-between gap-1.5 rounded-[8px] px-2 text-right text-[12px] transition vault-focus-ring ${
+                        isSelected
+                          ? "bg-[var(--vault-surface-active-pill)] font-semibold text-[var(--vault-workspace-text-primary)]"
+                          : "text-[var(--vault-workspace-text-secondary)] hover:bg-[var(--vault-surface-elevated)] hover:text-[var(--vault-workspace-text-primary)]"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {isSelected ? (
+                          <FolderOpenIcon className="h-3.5 w-3.5 shrink-0 text-[#F26513]" />
+                        ) : (
+                          <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-workspace-text-muted)]" />
+                        )}
+                        <span className="truncate">{folder.name}</span>
+                      </span>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium ${
+                          writable
+                            ? "bg-[var(--vault-semantic-success-tint)] text-[var(--vault-semantic-success)]"
+                            : "bg-[var(--vault-surface-elevated)] text-[var(--vault-workspace-text-muted)]"
+                        }`}
+                      >
+                        {writable ? "نوشتن" : "خواندن"}
+                      </span>
+                    </button>
+                  </div>
                 );
               })}
             </div>

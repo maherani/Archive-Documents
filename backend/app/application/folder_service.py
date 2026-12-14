@@ -43,6 +43,7 @@ from app.infrastructure.db.repositories.folder_permission_repo import (
     AuthorizedFolderRow,
     FolderRepository,
     FolderTreeRow,
+    filter_writable_folder_tree_rows,
 )
 
 
@@ -226,6 +227,45 @@ class FolderService:
             safe_details=AuditSafeDetails(
                 result_count=len(items),
                 detail_note="Group Admin authorized folder hierarchy tree listed",
+            ),
+        )
+        return items
+
+    async def list_user_folder_tree(
+        self,
+        session: AsyncSession,
+        actor: ActorContext,
+        *,
+        writable_only: bool = False,
+    ) -> list[FolderTreeRow]:
+        """Return complete authorized folder hierarchy for the authenticated caller (Slice 10)."""
+        if not actor.is_authenticated or actor.user_id is None:
+            raise AppHttpError(status_code=401, code="UNAUTHORIZED", message="Unauthenticated")
+
+        if actor.is_super_admin:
+            items = await self._folders.list_full_folder_tree_for_super_admin(session)
+        else:
+            items = await self._folders.list_authorized_folder_tree_for_user(
+                session,
+                user_id=actor.user_id,
+            )
+
+        if writable_only:
+            items = filter_writable_folder_tree_rows(items)
+
+        await self._audit.record_and_commit(
+            actor=actor,
+            action_type=AuditActionType.DOCUMENT_LIST_SEARCH,
+            outcome=AuditOutcome.SUCCESS,
+            reason_code="OK",
+            target_type=AuditTargetType.FOLDER,
+            safe_details=AuditSafeDetails(
+                result_count=len(items),
+                detail_note=(
+                    "User authorized writable folder hierarchy tree listed"
+                    if writable_only
+                    else "User authorized folder hierarchy tree listed"
+                ),
             ),
         )
         return items

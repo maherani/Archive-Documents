@@ -299,3 +299,110 @@ export function computeClampedIndentPx(depth: number, compact = false): number {
   const safeDepth = Number.isFinite(depth) ? Math.max(0, Math.floor(depth)) : 0;
   return compact ? Math.min(safeDepth, 5) * 14 : Math.min(safeDepth, 6) * 16;
 }
+
+/**
+ * Iteratively reconstruct the root-to-target authorized breadcrumb trail `[L0, L1, ..., target]`
+ * by walking `treeParentId` links upward with a cycle guard (zero recursion, safe at depth 30+).
+ * Returns `[]` when `targetFolderId` is absent from `nodes`.
+ */
+export function buildFolderBreadcrumbTrail(
+  nodes: readonly FolderTreeNode[],
+  targetFolderId: string,
+): FolderTreeNode[] {
+  if (nodes.length === 0 || !targetFolderId) {
+    return [];
+  }
+
+  const byId = new Map<string, FolderTreeNode>();
+  for (const node of nodes) {
+    byId.set(node.id, node);
+  }
+
+  const reversedTrail: FolderTreeNode[] = [];
+  const visited = new Set<string>();
+  let current: FolderTreeNode | undefined = byId.get(targetFolderId);
+
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id);
+    reversedTrail.push(current);
+    current = current.treeParentId ? byId.get(current.treeParentId) : undefined;
+  }
+
+  reversedTrail.reverse();
+  return reversedTrail;
+}
+
+/**
+ * Filter normalized folder tree nodes to strictly writable (`WRITE` or `ADMIN`) destinations,
+ * preserving deterministic DFS pre-order and authorized `path_segments`.
+ */
+export function filterWritableTreeNodes(nodes: readonly FolderTreeNode[]): FolderTreeNode[] {
+  return nodes.filter(
+    (node) => node.effective_permission === "WRITE" || node.effective_permission === "ADMIN",
+  );
+}
+
+/**
+ * Iteratively project an authorized folder tree for upload destination picking:
+ * retains every writable (`WRITE`/`ADMIN`) node plus the minimal chain of `READ` ancestors
+ * required to display full branch context down to nested writable subfolders, pruning strictly
+ * `READ`-only branches with zero writable descendants and recomputing projected `child_count`.
+ */
+export function buildUploadSelectableTree(nodes: readonly FolderTreeNode[]): FolderTreeNode[] {
+  if (nodes.length === 0) {
+    return [];
+  }
+
+  const byId = new Map<string, FolderTreeNode>();
+  for (const node of nodes) {
+    byId.set(node.id, node);
+  }
+
+  const includedIds = new Set<string>();
+  for (const node of nodes) {
+    if (node.effective_permission !== "WRITE" && node.effective_permission !== "ADMIN") {
+      continue;
+    }
+
+    let current: FolderTreeNode | undefined = node;
+    const seen = new Set<string>();
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      if (includedIds.has(current.id)) {
+        break;
+      }
+      includedIds.add(current.id);
+      current = current.treeParentId ? byId.get(current.treeParentId) : undefined;
+    }
+  }
+
+  if (includedIds.size === 0) {
+    return [];
+  }
+
+  const projectedChildCounts = new Map<string, number>();
+  for (const node of nodes) {
+    if (!includedIds.has(node.id)) {
+      continue;
+    }
+    if (node.treeParentId && includedIds.has(node.treeParentId)) {
+      projectedChildCounts.set(
+        node.treeParentId,
+        (projectedChildCounts.get(node.treeParentId) ?? 0) + 1,
+      );
+    }
+  }
+
+  const projected: FolderTreeNode[] = [];
+  for (const node of nodes) {
+    if (!includedIds.has(node.id)) {
+      continue;
+    }
+    projected.push({
+      ...node,
+      child_count: projectedChildCounts.get(node.id) ?? 0,
+    });
+  }
+
+  return projected;
+}

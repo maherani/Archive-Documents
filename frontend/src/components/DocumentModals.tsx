@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ApiClientError,
@@ -7,9 +7,19 @@ import {
   type DocumentResponse,
   type DocumentUploadInput,
   type DocumentVersionResponse,
-  type FolderResponse,
   type MeResponse,
 } from "../api/client";
+import {
+  buildUploadSelectableTree,
+  computeClampedIndentPx,
+  filterFolderTreeNodes,
+  filterWritableTreeNodes,
+  formatFolderHierarchyPath,
+  formatFolderOptionLabel,
+  getVisibleTreeNodes,
+  normalizeFolderTreeNodes,
+  type FolderLike,
+} from "../utils/folderTree";
 import { deriveDocumentFolderPath } from "../utils/inspectorFormatters";
 import {
   DEFAULT_UPLOAD_JALALI_DATE,
@@ -24,6 +34,7 @@ import {
   validateUploadForm,
 } from "../utils/modalValidation";
 import { toPersianDigits } from "../utils/persian";
+import { isWritablePermission } from "../utils/vaultPermissions";
 import { ClassificationSelect } from "./ClassificationBadge";
 import { DarkFileDropzone } from "./DarkFileDropzone";
 import { DarkJalaliDateInput } from "./DarkJalaliDateInput";
@@ -32,11 +43,16 @@ import { DocumentInspectorDrawer, type InspectorTab } from "./DocumentInspectorD
 import { SystemTagChips } from "./SystemTagChips";
 import {
   CheckIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  CloseIcon,
   EditMetadataIcon,
   ErrorAlertIcon,
   FolderIcon,
+  FolderOpenIcon,
   LockIcon,
   RefreshIcon,
+  SearchIcon,
   SpinnerIcon,
   UploadCloudIcon,
   UploadVersionIcon,
@@ -48,8 +64,10 @@ const DARK_INPUT_CLASS =
 interface UploadDocumentModalProps {
   folderId?: string;
   folderName?: string;
-  /** Optional list of authorized WRITE/ADMIN folders used when upload is initiated at vault root (`FR-007`). */
-  writableFolders?: readonly FolderResponse[];
+  /** Optional list of authorized WRITE/ADMIN folders (flat or tree-enriched) used when destination selection is active (`FR-004`). */
+  writableFolders?: readonly FolderLike[];
+  /** Optional complete authorized folder tree (including READ ancestors of nested WRITE subfolders) for hierarchical context (`FR-004`). */
+  authorizedFolderTree?: readonly FolderLike[];
   onClose: () => void;
   onSubmit: (input: DocumentUploadInput) => Promise<void>;
   /** Optional callback invoked immediately when upload returns HTTP 401 (`FR-008`). */
@@ -60,14 +78,47 @@ export const UploadDocumentModal: React.FC<UploadDocumentModalProps> = ({
   folderId,
   folderName,
   writableFolders,
+  authorizedFolderTree,
   onClose,
   onSubmit,
   onUnauthorized,
 }) => {
-  const isFolderSelectionMode = !folderId && Boolean(writableFolders && writableFolders.length > 0);
-  const [selectedFolderId, setSelectedFolderId] = useState<string>(
-    () => folderId ?? writableFolders?.[0]?.id ?? "",
+  const writableTreeNodes = useMemo(
+    () => filterWritableTreeNodes(normalizeFolderTreeNodes(writableFolders ?? [])),
+    [writableFolders],
   );
+  const authorizedTreeNodes = useMemo(
+    () => normalizeFolderTreeNodes(authorizedFolderTree ?? []),
+    [authorizedFolderTree],
+  );
+  const uploadTreeNodes = useMemo(() => {
+    if (authorizedTreeNodes.length > 0) {
+      const projected = buildUploadSelectableTree(authorizedTreeNodes);
+      if (projected.length > 0) {
+        return projected;
+      }
+    }
+    return writableTreeNodes;
+  }, [authorizedTreeNodes, writableTreeNodes]);
+
+  const hasDeepWritableNodes = useMemo(
+    () =>
+      writableTreeNodes.some((node) => node.depth > 0 || node.path_segments.length > 1) ||
+      uploadTreeNodes.some((node) => node.depth > 0),
+    [uploadTreeNodes, writableTreeNodes],
+  );
+  const hasOtherWritableTargets = Boolean(
+    folderId && writableTreeNodes.some((node) => node.id !== folderId),
+  );
+
+  // Inside an active writable folder (`folderId` set), upload defaults strictly to that fixed folder
+  // without path re-selection; destination picking activates only at Vault Root or explicit opt-in (`FR-005`).
+  const [choosingOtherFolder, setChoosingOtherFolder] = useState(false);
+  const [selectedFolderId, setSelectedFolderId] = useState<string>(
+    () => folderId ?? writableTreeNodes[0]?.id ?? "",
+  );
+  const [folderSearchQuery, setFolderSearchQuery] = useState("");
+  const [collapsedTreeIds, setCollapsedTreeIds] = useState<Set<string>>(() => new Set());
   const [file, setFile] = useState<File | null>(null);
   const [documentNumber, setDocumentNumber] = useState("");
   const [documentDate, setDocumentDate] = useState(DEFAULT_UPLOAD_JALALI_DATE);
@@ -79,11 +130,84 @@ export const UploadDocumentModal: React.FC<UploadDocumentModalProps> = ({
   const [errorIsFileRelated, setErrorIsFileRelated] = useState(false);
   const submittingRef = useRef(false);
 
-  const resolvedFolderId = folderId ?? selectedFolderId;
-  const resolvedFolderName =
-    folderName ??
-    writableFolders?.find((f) => f.id === resolvedFolderId)?.name ??
-    "انتخاب پوشه مجاز";
+  const isDestinationPickerActive = folderId
+    ? choosingOtherFolder && writableTreeNodes.length > 0
+    : writableTreeNodes.length > 0;
+
+  useEffect(() => {
+    if (!isDestinationPickerActive || writableTreeNodes.length === 0) {
+      return;
+    }
+    if (!writableTreeNodes.some((node) => node.id === selectedFolderId)) {
+      setSelectedFolderId(writableTreeNodes[0].id);
+    }
+  }, [isDestinationPickerActive, selectedFolderId, writableTreeNodes]);
+
+  const resolvedFolderId = isDestinationPickerActive
+    ? selectedFolderId
+    : (folderId ?? selectedFolderId);
+
+  const selectedWritableNode = useMemo(
+    () => writableTreeNodes.find((node) => node.id === resolvedFolderId),
+    [resolvedFolderId, writableTreeNodes],
+  );
+  const activeAuthorizedNode = useMemo(
+    () => (folderId ? authorizedTreeNodes.find((node) => node.id === folderId) : undefined),
+    [authorizedTreeNodes, folderId],
+  );
+
+  const resolvedFolderName = isDestinationPickerActive
+    ? selectedWritableNode
+      ? formatFolderHierarchyPath(selectedWritableNode)
+      : "انتخاب پوشه مجاز"
+    : (folderName ??
+      (activeAuthorizedNode ? formatFolderHierarchyPath(activeAuthorizedNode) : undefined) ??
+      (selectedWritableNode ? formatFolderHierarchyPath(selectedWritableNode) : undefined) ??
+      "انتخاب پوشه مجاز");
+
+  const isSearchingFolders = folderSearchQuery.trim().length > 0;
+  const displayedTreeNodes = useMemo(() => {
+    if (isSearchingFolders) {
+      return filterFolderTreeNodes(uploadTreeNodes, folderSearchQuery);
+    }
+    return getVisibleTreeNodes(uploadTreeNodes, collapsedTreeIds);
+  }, [collapsedTreeIds, folderSearchQuery, isSearchingFolders, uploadTreeNodes]);
+
+  const matchedWritableTreeCount = useMemo(
+    () =>
+      displayedTreeNodes.filter((node) => isWritablePermission(node.effective_permission)).length,
+    [displayedTreeNodes],
+  );
+
+  const handleToggleTreeCollapse = (nodeId: string) => {
+    setCollapsedTreeIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) {
+        next.delete(nodeId);
+      } else {
+        next.add(nodeId);
+      }
+      return next;
+    });
+  };
+
+  const handleEnterDestinationSwitch = () => {
+    if (!folderId) return;
+    setSelectedFolderId(
+      writableTreeNodes.some((node) => node.id === folderId)
+        ? folderId
+        : (writableTreeNodes[0]?.id ?? ""),
+    );
+    setFolderSearchQuery("");
+    setChoosingOtherFolder(true);
+  };
+
+  const handleReturnToCurrentFolder = () => {
+    if (!folderId) return;
+    setChoosingOtherFolder(false);
+    setSelectedFolderId(folderId);
+    setFolderSearchQuery("");
+  };
 
   const handleFileChange = (nextFile: File | null) => {
     setFile(nextFile);
@@ -156,44 +280,218 @@ export const UploadDocumentModal: React.FC<UploadDocumentModalProps> = ({
       onSubmit={handleSubmit}
       onClose={onClose}
     >
-      {isFolderSelectionMode && writableFolders ? (
-        <div className="min-w-0">
-          <label
-            htmlFor="upload-destination-folder"
-            className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[var(--vault-workspace-text-secondary)]"
-          >
-            <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-workspace-text-muted)]" />
-            <span>پوشه مقصد *</span>
-          </label>
+      {isDestinationPickerActive ? (
+        <div className="min-w-0 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="upload-destination-folder"
+              className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--vault-workspace-text-secondary)]"
+            >
+              <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-workspace-text-muted)]" />
+              <span>پوشه مقصد *</span>
+            </label>
+            {folderId && choosingOtherFolder && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleReturnToCurrentFolder}
+                className="rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] disabled:cursor-not-allowed disabled:opacity-60 vault-focus-ring"
+              >
+                بازگشت به پوشه جاری
+              </button>
+            )}
+          </div>
+
           <select
             id="upload-destination-folder"
             required
+            disabled={submitting}
             value={selectedFolderId}
             onChange={(e) => setSelectedFolderId(e.target.value)}
             className={DARK_INPUT_CLASS}
           >
-            {writableFolders.map((folder) => (
+            {writableTreeNodes.map((folder) => (
               <option key={folder.id} value={folder.id} className="bg-[#151A23] text-[#F1F5F9]">
-                {folder.name}
+                {formatFolderOptionLabel(folder)}
               </option>
             ))}
           </select>
+
+          {hasDeepWritableNodes && (
+            <div className="min-w-0 space-y-2 rounded-[10px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] p-2.5">
+              <div
+                data-testid="upload-destination-path-preview"
+                className="flex min-w-0 items-center justify-between gap-2 rounded-[8px] border border-[#38BDF8]/25 bg-[var(--vault-semantic-info-tint)] px-2.5 py-1.5 text-[11px]"
+              >
+                <span className="shrink-0 font-medium text-[var(--vault-workspace-text-secondary)]">
+                  مسیر انتخاب‌شده:
+                </span>
+                <span
+                  title={resolvedFolderName}
+                  className="min-w-0 truncate font-semibold text-[var(--vault-semantic-info)]"
+                >
+                  {resolvedFolderName}
+                </span>
+              </div>
+
+              <div className="relative flex min-w-0 items-center">
+                <SearchIcon className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--vault-workspace-text-muted)]" />
+                <input
+                  type="text"
+                  aria-label="جست‌وجو در پوشه‌های مقصد مجاز"
+                  placeholder="جست‌وجوی نام پوشه یا مسیر..."
+                  value={folderSearchQuery}
+                  disabled={submitting}
+                  onChange={(e) => setFolderSearchQuery(e.target.value)}
+                  className="h-[34px] w-full min-w-0 rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] pl-8 pr-8 text-[11px] font-medium text-[var(--vault-workspace-text-primary)] placeholder:text-[var(--vault-workspace-text-muted)] transition focus:border-[#F26513]/70 disabled:cursor-not-allowed disabled:opacity-60 vault-focus-ring"
+                />
+                {isSearchingFolders && (
+                  <button
+                    type="button"
+                    aria-label="پاک کردن جست‌وجوی پوشه"
+                    onClick={() => setFolderSearchQuery("")}
+                    className="absolute left-2 flex h-5 w-5 items-center justify-center rounded text-[var(--vault-workspace-text-muted)] transition hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                  >
+                    <CloseIcon className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div
+                role="tree"
+                aria-label="درخت پوشه‌های مقصد بارگذاری"
+                className="max-h-[200px] min-w-0 space-y-1 overflow-y-auto pl-0.5"
+              >
+                {isSearchingFolders && matchedWritableTreeCount === 0 ? (
+                  <div className="flex flex-col items-center gap-2 rounded-[8px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-3 py-3 text-center text-[11px] text-[var(--vault-workspace-text-muted)]">
+                    <span>هیچ پوشه قابل نوشتنی با این عبارت یافت نشد.</span>
+                    <button
+                      type="button"
+                      onClick={() => setFolderSearchQuery("")}
+                      className="rounded-[6px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                    >
+                      پاک کردن جست‌وجو
+                    </button>
+                  </div>
+                ) : (
+                  displayedTreeNodes.map((node) => {
+                    const writable = isWritablePermission(node.effective_permission);
+                    const isSelected = writable && selectedFolderId === node.id;
+                    const isCollapsed = !isSearchingFolders && collapsedTreeIds.has(node.id);
+                    const indentPx = computeClampedIndentPx(node.depth, true);
+                    const fullPath = formatFolderHierarchyPath(node);
+
+                    return (
+                      <div
+                        key={node.id}
+                        role="treeitem"
+                        aria-selected={isSelected}
+                        aria-expanded={node.child_count > 0 ? !isCollapsed : undefined}
+                        className="flex min-w-0 items-center gap-1"
+                        style={{ paddingRight: `${indentPx}px` }}
+                      >
+                        {node.child_count > 0 && !isSearchingFolders ? (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            aria-label={isCollapsed ? "باز کردن زیرپوشه‌ها" : "بستن زیرپوشه‌ها"}
+                            aria-expanded={!isCollapsed}
+                            onClick={() => handleToggleTreeCollapse(node.id)}
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-[var(--vault-workspace-text-muted)] transition hover:bg-[var(--vault-surface-elevated)] hover:text-[var(--vault-workspace-text-primary)] vault-focus-ring"
+                          >
+                            {isCollapsed ? (
+                              <ChevronLeftIcon className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDownIcon className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        ) : (
+                          <span aria-hidden="true" className="h-6 w-6 shrink-0" />
+                        )}
+
+                        {writable ? (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            aria-pressed={isSelected}
+                            title={fullPath}
+                            onClick={() => setSelectedFolderId(node.id)}
+                            className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-[8px] border px-2.5 py-1.5 text-right text-[11px] transition vault-focus-ring ${
+                              isSelected
+                                ? "border-[#38BDF8]/40 bg-[var(--vault-surface-active-pill)] font-semibold text-[var(--vault-workspace-text-primary)]"
+                                : "border-transparent bg-[var(--vault-surface-elevated)]/60 font-medium text-[var(--vault-workspace-text-secondary)] hover:border-[var(--vault-border-divider)] hover:bg-[var(--vault-surface-elevated)] hover:text-[var(--vault-workspace-text-primary)]"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              {isSelected ? (
+                                <FolderOpenIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-semantic-info)]" />
+                              ) : (
+                                <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--vault-workspace-text-muted)]" />
+                              )}
+                              <span className="truncate">{node.name}</span>
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-semibold bg-[var(--vault-semantic-success-tint)] text-[var(--vault-semantic-success)]">
+                              {isSelected && <CheckIcon className="h-2.5 w-2.5 shrink-0" />}
+                              <span>نوشتن</span>
+                            </span>
+                          </button>
+                        ) : (
+                          <div
+                            aria-disabled="true"
+                            data-testid={`upload-readonly-ancestor-${node.id}`}
+                            title={`${fullPath} — فقط‌خواندنی (غیرقابل بارگذاری)`}
+                            className="flex min-w-0 flex-1 cursor-not-allowed items-center justify-between gap-2 rounded-[8px] border border-dashed border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] px-2.5 py-1.5 text-right text-[11px] text-[var(--vault-workspace-text-muted)] opacity-75"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <FolderIcon className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{node.name}</span>
+                            </span>
+                            <span className="shrink-0 rounded bg-[var(--vault-surface-elevated)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--vault-workspace-text-muted)]">
+                              خواندن
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div
           data-testid="upload-fixed-folder-badge"
-          className="flex min-w-0 items-center justify-between gap-2 rounded-[10px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-3 py-2.5"
+          className="min-w-0 space-y-2 rounded-[10px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-elevated)] px-3 py-2.5"
         >
-          <span className="shrink-0 text-[11px] font-medium text-[var(--vault-workspace-text-muted)]">
-            پوشه مقصد فعال
-          </span>
-          <span
-            title={resolvedFolderName}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[#38BDF8]/25 bg-[var(--vault-semantic-info-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--vault-semantic-info)]"
-          >
-            <FolderIcon className="h-3 w-3 shrink-0" />
-            <span className="truncate">{resolvedFolderName}</span>
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="shrink-0 text-[11px] font-medium text-[var(--vault-workspace-text-muted)]">
+              پوشه مقصد جاری (ثابت)
+            </span>
+            <span
+              title={resolvedFolderName}
+              className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-[#38BDF8]/25 bg-[var(--vault-semantic-info-tint)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--vault-semantic-info)]"
+            >
+              <FolderOpenIcon className="h-3 w-3 shrink-0" />
+              <span className="truncate">{resolvedFolderName}</span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 text-[10px] leading-relaxed text-[var(--vault-workspace-text-muted)]">
+              فایل به‌صورت مستقیم در همین پوشه جاری بارگذاری می‌شود و نیازی به انتخاب دوباره مسیر نیست.
+            </p>
+            {hasOtherWritableTargets && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleEnterDestinationSwitch}
+                className="shrink-0 rounded-[7px] border border-[var(--vault-border-divider)] bg-[var(--vault-surface-primary)] px-2.5 py-1 text-[10px] font-medium text-[var(--vault-workspace-text-secondary)] transition hover:bg-[var(--vault-surface-active-pill)] hover:text-[var(--vault-workspace-text-primary)] disabled:cursor-not-allowed disabled:opacity-60 vault-focus-ring"
+              >
+                انتخاب مقصد دیگر
+              </button>
+            )}
+          </div>
         </div>
       )}
 

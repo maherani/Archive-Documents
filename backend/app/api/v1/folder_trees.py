@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -44,6 +44,29 @@ def _to_tree_node_response(row: FolderTreeRow) -> FolderTreeNodeResponse:
         ),
         created_at=row.folder.created_at,
     )
+
+
+@router.get(
+    "/folders/tree",
+    response_model=FolderTreeResponse,
+    include_in_schema=False,
+)
+async def list_user_folder_tree(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    authz_service: Annotated[AuthorizationService, Depends(get_authorization_service)],
+    writable_only: Annotated[bool, Query()] = False,
+) -> FolderTreeResponse:
+    """List complete authorized folder hierarchy tree for the authenticated caller."""
+    service = FolderService(audit_service=audit_service, authz_service=authz_service)
+    rows = await service.list_user_folder_tree(
+        session,
+        actor,
+        writable_only=writable_only,
+    )
+    items = [_to_tree_node_response(row) for row in rows]
+    return FolderTreeResponse(items=items, total_items=len(items))
 
 
 @router.get(

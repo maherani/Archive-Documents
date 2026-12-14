@@ -127,6 +127,18 @@ def _build_dfs_folder_tree(
     return result
 
 
+def filter_writable_folder_tree_rows(
+    rows: Sequence[FolderTreeRow],
+) -> list[FolderTreeRow]:
+    """Filter an assembled DFS folder tree strictly to WRITE/ADMIN nodes (Slice 10).
+
+    Preserves authorized `path_segments`, `depth`, and DFS pre-order computed from the
+    caller's complete authorized folder set so nested writable subfolders beneath authorized
+    READ-only ancestors retain full unambiguous path context with zero unauthorized leakage.
+    """
+    return [row for row in rows if row.effective_permission.allows_write()]
+
+
 def _rank_to_effective(rank: int | None) -> EffectivePermission:
     if rank is None or rank <= 0:
         return EffectivePermission.NONE
@@ -470,6 +482,65 @@ class FolderRepository:
         stmt = (
             select(FolderORM, group_authorized_cte.c.effective_rank)
             .join(group_authorized_cte, group_authorized_cte.c.folder_id == FolderORM.id)
+            .where(FolderORM.deleted_at.is_(None))
+            .order_by(FolderORM.name_normalized.asc(), FolderORM.id.asc())
+        )
+        rows = (await session.execute(stmt)).all()
+        folder_perms: list[tuple[FolderORM, EffectivePermission]] = []
+        for row in rows:
+            effective = _rank_to_effective(row[1])
+            if effective.allows_read():
+                folder_perms.append((row[0], effective))
+
+        tags_map = await self.get_system_tags_map(session, [f.id for f, _ in folder_perms])
+        return _build_dfs_folder_tree(
+            folder_perms,
+            tags_map,
+            expose_unauthorized_parent_id=False,
+        )
+
+    async def list_authorized_folder_tree_for_user(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: UUID,
+    ) -> list[FolderTreeRow]:
+        """Return the complete folder tree authorized across all groups of `user_id`.
+
+        Computes MAX effective permission (`WRITE` > `READ`) via downward `folder_closure`
+        inheritance and multi-group union, matching `AuthorizationService`, and strips
+        unauthorized parent IDs and ancestor path segments (`expose_unauthorized_parent_id=False`).
+        """
+        rank_expr = func.max(
+            case(
+                (GroupFolderPermissionORM.permission_level == PermissionLevel.WRITE.value, 2),
+                (GroupFolderPermissionORM.permission_level == PermissionLevel.READ.value, 1),
+                else_=0,
+            )
+        ).label("effective_rank")
+
+        user_authorized_cte = (
+            select(
+                FolderClosureORM.descendant_id.label("folder_id"),
+                rank_expr,
+            )
+            .select_from(FolderClosureORM)
+            .join(
+                GroupFolderPermissionORM,
+                GroupFolderPermissionORM.folder_id == FolderClosureORM.ancestor_id,
+            )
+            .join(
+                GroupMembershipORM,
+                GroupMembershipORM.group_id == GroupFolderPermissionORM.group_id,
+            )
+            .where(GroupMembershipORM.user_id == user_id)
+            .group_by(FolderClosureORM.descendant_id)
+            .cte("user_authorized_folders")
+        )
+
+        stmt = (
+            select(FolderORM, user_authorized_cte.c.effective_rank)
+            .join(user_authorized_cte, user_authorized_cte.c.folder_id == FolderORM.id)
             .where(FolderORM.deleted_at.is_(None))
             .order_by(FolderORM.name_normalized.asc(), FolderORM.id.asc())
         )
