@@ -5,7 +5,7 @@
 **سرِ اسکیمای پایگاه داده (Alembic Head)**: `0004_username_password_auth (head)`  
 **قرارداد عمومی API (قفل‌شده)**: `30 paths / 37 operations`  
 **شواهد تجربی مبنا**: گزارش تمرین بازیابی ایزوله (`specs/002-vault-ui-redesign/slice-11-production-pilot-ops/restore-drill-report.md` — `Drill ID: 10b6b4f7`، `0%` اتلاف داده)  
-**اسناد مکمل**: [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) · [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) · [PILOT_READINESS_CHECKLIST.md](./PILOT_READINESS_CHECKLIST.md)
+**اسناد مکمل**: [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) · [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) · [PILOT_READINESS_CHECKLIST.md](./PILOT_READINESS_CHECKLIST.md) · [scripts/ops/README.md](../../scripts/ops/README.md)
 
 ---
 
@@ -198,11 +198,7 @@ ${COMPOSE} start backend nginx
 
 **مسیر ۳-ب — فساد پایگاه داده یا خرابی غیرقابل‌ترمیم (بازیابی کامل هماهنگ روی هدف تمیز):**
 1. آخرین بسته بکاپ هماهنگ معتبر (`archive_bundle_<TS>.tar.gz.enc` و `SHA256SUMS`) را از مسیر محلی یا سرور ثانویه/NAS بازیابی کنید.
-2. دقیقاً گام‌های **بخش ۶** در [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) را به ترتیب اجرا نمایید:
-   - راستی‌آزمایی `SHA256SUMS` بیرونی → رمزگشایی `OpenSSL` (`aes-256-cbc -pbkdf2 -iter 600000`) → راستی‌آزمایی `SHA256SUMS` داخلی؛
-   - ایجاد پایگاه داده تمیز مقداردهی‌شده با `deploy/postgres/init-roles.sql`؛
-   - اجرای `pg_restore --exit-on-error` با نقش `archive_migrator`؛
-   - بازگردانی هم‌زمان `blobs/` از همان بسته بکاپ (برای تضمین تطابق `100%` متادیتا با فایل‌های دیسک و نبود `storage_key` معلق) همراه با بازسازی `staging/` و مالکیت `10001:10001` (`0700`/`0640`).
+2. اسکریپت خودکار `./scripts/ops/restore.sh --bundle "<BUNDLE_DIR>" --key-file /etc/archive-documents-keys/backup.passphrase --yes-i-understand-clean-target --recreate-db` (یا گام‌های دستی **بخش ۶** در [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md)) را اجرا نمایید تا راستی‌آزمایی `SHA256SUMS`، رمزگشایی `OpenSSL`، بازسازی تمیز با `init-roles.sql`، `pg_restore --exit-on-error`، بازگردانی `blobs/` + `staging/` با مالکیت `10001:10001` (`0700`/`0640`) و آزمون‌های `100%` یکپارچگی و `42501` به‌صورت کامل اجرا شوند.
 
 - **۵. راستی‌آزمایی اجباری**:
   - تکمیل هر `5` آزمون بخش ۶ گام ۵ در [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md): `alembic current == 0004_username_password_auth (head)`، برابری `100%` ردیف‌های `14` جدول با `manifest.json`، راستی‌آزمایی `SHA-256` همه `document_versions.storage_key` (`0` گم‌شده، `0` خراب)، سلامت `/api/v1/health` (`200`)، دانلود زنده با `X-Content-SHA256`، و تأیید `SQLSTATE 42501` تحت هر دو نقش `archive_migrator` و `archive_runtime`.
@@ -218,13 +214,13 @@ ${COMPOSE} start backend nginx
   - بلافاصله ترافیک کاربران را متوقف کنید (`${COMPOSE} stop nginx frontend backend`) و لاگ‌های نسخه معیوب را برای تیم توسعه ذخیره نمایید.
   - وضعیت سرِ مایگریشن (`alembic current`) را بررسی کنید تا شاخه دقیق Rollback مشخص شود.
 - **۴. گام‌های بازیابی**:
-  - **شاخه A — ارتقا بدون مایگریشن Alembic جدید (`alembic current` همچنان روی `0004_username_password_auth (head)`)**:
-    - دقیقاً فرمان‌های **بخش ۷.۲** در [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) را اجرا کنید (بازگشت مخزن به کامیت پایدار `6e9fa2b` یا `docker load` ایمیج پایدار قبلی، بازسازی و شروع مجدد `backend`، `frontend`، `nginx` بدون هیچ دست‌کاری روی حجم‌های `postgres_data` و `vault_blob_storage`).
-  - **شاخه B — ارتقا همراه با مایگریشن Alembic جدید یا تغییر داده**:
+  - **شاخه A — ارتقا بدون مایگریشن Alembic جدید (`SCHEMA_CHANGED=false`)**:
+    - فرمان خودکار `./scripts/ops/upgrade.sh --rollback-branch-a --to-ref <STABLE_REF>` (به همراه `--offline` در سرور ایزوله؛ یا گام‌های دستی **بخش ۷.۲** در [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md)) را اجرا کنید تا مخزن به کامیت پایدار قبلی برگردد، سرویس‌های `backend`، `frontend`، `nginx` بدون هیچ دست‌کاری روی حجم‌های `postgres_data` و `vault_blob_storage` بالا بیایند و `smoke-check.sh` اجرا شود.
+  - **شاخه B — ارتقا همراه با مایگریشن Alembic جدید یا تغییر داده (`SCHEMA_CHANGED=true`)**:
     - از اجرای کورکورانه `alembic downgrade` روی دیتابیس دارای تریگرهای `42501` خودداری کنید.
-    - دقیقاً **بخش ۷.۳** در [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) و **بخش ۶** در [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) را با استفاده از **بکاپ اجباری پیش از ارتقا** (هم دیتابیس و هم `blobs/`) اجرا کرده و کد/ایمیج را به کامیت پایدار `6e9fa2b` بازگردانید.
+    - دقیقاً فرمان هدایت‌شده ثبت‌شده در ژورنال ارتقا (`git checkout <STABLE_REF>` و سپس `./scripts/ops/restore.sh --bundle "<PRE_UPGRADE_BUNDLE_DIR>" --key-file /etc/archive-documents-keys/backup.passphrase --yes-i-understand-clean-target --recreate-db`) یا گام‌های دستی **بخش ۷.۳** [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) و **بخش ۶** [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) را با استفاده از **بکاپ اجباری پیش از ارتقا** اجرا کنید.
 - **۵. راستی‌آزمایی اجباری**:
-  - اجرای کامل `Smoke Test` بخش ۵ در [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) (`GET /`، `/api/v1/health`، `401`، قفل OpenAPI `30/37`، ورود و دانلود راستی‌آزمایی‌شده) و تأیید `alembic current == 0004_username_password_auth (head)` و `SQLSTATE 42501`.
+  - اجرای `./scripts/ops/smoke-check.sh --verify-auth-denial --verify-immutability` به همراه آزمون ورود و دانلود راستی‌آزمایی‌شده با `X-Content-SHA256` و تأیید `alembic current == alembic heads` و `SQLSTATE 42501`.
 
 ---
 
@@ -256,10 +252,10 @@ ${COMPOSE} start backend nginx
      # تایید فوری چک‌سام بسته رمزنگاری‌شده
      (cd "${RESTORE_SRC}" && sha256sum -c SHA256SUMS)
      ```
-  6. **اجرای کامل بازیابی تمیز**: اجرای گام‌های ۱ تا ۵ از **بخش ۶** [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) (رمزگشایی با کلید آفلاین `OpenSSL` → `up -d postgres` با `init-roles.sql` → `pg_restore --exit-on-error` با `archive_migrator` → استخراج `blobs/` + بازسازی `staging/` با `10001:10001` و `0700`/`0640` → بالا آوردن `backend`، `frontend`، `nginx`).
-  7. **به‌روزرسانی DNS داخلی / آدرس پایلوت** (در صورت تغییر IP سرور) و راه‌اندازی مجدد زمان‌بندی بکاپ شبانه روی میزبان جدید.
+  6. **اجرای کامل بازیابی تمیز**: ابتدا با `./scripts/ops/preflight.sh --require-firewall` آمادگی میزبان و فایروال `:8080` را تأیید کرده، سپس با `./scripts/ops/restore.sh --bundle "${RESTORE_SRC}" --key-file /etc/archive-documents-keys/backup.passphrase --yes-i-understand-clean-target` (یا گام‌های دستی ۱ تا ۵ از **بخش ۶** [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md)) بازیابی کامل را اجرا نمایید.
+  7. **به‌روزرسانی DNS داخلی / آدرس پایلوت** (در صورت تغییر IP سرور) و راه‌اندازی مجدد زمان‌بندی بکاپ شبانه (`./scripts/ops/backup.sh --offhost ...`) روی میزبان جدید.
 - **۵. راستی‌آزمایی اجباری**:
-  - تکمیل کامل چک‌لیست `Preflight` + `Smoke Test` ([DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) بخش ۵)، تکمیل کامل هر `5` آزمون پس از بازیابی ([BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) بخش ۶ گام ۵)، آزمون عملی رد اتصال فایروال `:8080` از یک IP غیرمجاز، و پاک‌سازی فایل‌های موقت رمزگشایی‌شده.
+  - اجرای `./scripts/ops/preflight.sh --require-firewall` و `./scripts/ops/smoke-check.sh --verify-auth-denial --verify-immutability`، تأیید هر `5` آزمون پس از بازیابی ([BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) بخش ۶ گام ۵)، آزمون عملی رد اتصال فایروال `:8080` از یک IP غیرمجاز، و پاک‌سازی فایل‌های موقت رمزگشایی‌شده.
 
 ---
 

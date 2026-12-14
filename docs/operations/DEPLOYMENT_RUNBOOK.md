@@ -6,7 +6,7 @@
 **قرارداد عمومی API (قفل‌شده)**: `30 paths / 37 operations` (`specs/001-core-archival-vault/contracts/openapi.yaml`)  
 **واسط کاربری**: `100%` آفلاین (فونت‌های محلی و آیکون‌های داخلی بدون هیچ لینک CDN خارجی، با `36` توکن رنگی قفل‌شده)  
 **مخاطب**: راهبران سیستم (SysAdmin) و تیم عملیات و استقرار (DevOps)  
-**اسناد مکمل**: [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) · [DRP.md](./DRP.md) · [PILOT_READINESS_CHECKLIST.md](./PILOT_READINESS_CHECKLIST.md)
+**اسناد مکمل**: [BACKUP_AND_RESTORE.md](./BACKUP_AND_RESTORE.md) · [DRP.md](./DRP.md) · [PILOT_READINESS_CHECKLIST.md](./PILOT_READINESS_CHECKLIST.md) · [scripts/ops/README.md](../../scripts/ops/README.md)
 
 ---
 
@@ -276,6 +276,20 @@ sudo iptables -L DOCKER-USER -n -v --line-numbers
 
 تمامی فرمان‌های زیر از ریشه مخزن `Archive-Documents` اجرا می‌شوند و برای رفع هرگونه ابهام، صراحتاً `--env-file deploy/.env` را همراه دارند.
 
+> **مسیر خودکار استاندارد (پیشنهادی — برش ۱۲)**: به‌جای اجرای دستی تک‌تک گام‌های این بخش، می‌توانید از اسکریپت‌های نسخه‌مند و دارای گارد ایمنی `scripts/ops/` (مستندشده در [scripts/ops/README.md](../../scripts/ops/README.md)) استفاده کنید؛ تمامی گام‌های دستی زیر جهت شفافیت کامل و عیب‌یابی حفظ شده‌اند:
+>
+> ```bash
+> # ۱. پیش‌بررسی فقط‌خواندنی میزبان، deploy/.env (0600 و Q1)، فایروال :8080 (Q4) و فضا
+> ./scripts/ops/preflight.sh --require-firewall
+>
+> # ۲. پیش‌نمایش امن بدون تغییر (Dry-Run) پیش از نصب اولیه
+> ./scripts/ops/install.sh --dry-run
+>
+> # ۳. نصب و راه‌اندازی کامل و ترتیبی (در سرورهای آفلاین/ایزوله پرچم --offline اضافه شود)
+> ./scripts/ops/install.sh
+> # ./scripts/ops/install.sh --offline --skip-password-prompt
+> ```
+
 ### گام ۱ — بررسی خط پایه کد و ساخت ایمیج‌ها
 
 ```bash
@@ -380,6 +394,8 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec -it back
 
 ### ۵.۱ چک‌لیست پیش از پذیرش ترافیک (`Preflight`)
 
+> **اجرای خودکار `Preflight`**: اجرای `./scripts/ops/preflight.sh` (یا `./scripts/ops/preflight.sh --require-firewall` روی سرور پایلوت) تمامی بررسی‌های زیر را به‌صورت فقط‌خواندنی و بدون چاپ اسرار انجام داده و گزارش زمان‌دار را خارج از مخزن ثبت می‌کند.
+
 پیش از اعلام آمادگی سرویس به کاربران پایلوت، تمامی موارد زیر باید `PASS` شوند:
 
 ```bash
@@ -407,6 +423,10 @@ stat -c '%a %n' deploy/.env
 
 ### ۵.۲ مجموعه فرمان‌های `Smoke Test` (قابل اجرا پس از استقرار)
 
+> **اجرای خودکار `Smoke Test`**:
+> - حالت پیش‌فرض **صفر-نوشتن روی پایگاه داده زنده** (مناسب پایش روزانه): `./scripts/ops/smoke-check.sh`
+> - حالت کامل پس از نصب/بازیابی (شامل آزمون `401` و عدم تغییرپذیری `SQLSTATE 42501`): `./scripts/ops/smoke-check.sh --verify-auth-denial --verify-immutability`
+
 ```bash
 BASE_URL="http://127.0.0.1:8080"
 
@@ -417,7 +437,7 @@ curl -fsS -D - -o /dev/null "${BASE_URL}/" | grep -iE '^(HTTP/|X-Content-Type-Op
 curl -fsS -w "\nHTTP_CODE=%{http_code}\n" "${BASE_URL}/api/v1/health"
 
 # ۳. بررسی Default Deny بدون احراز هویت (باید همه 401 برگردانند)
-for ep in /api/v1/me /api/v1/folders /api/v1/folders/tree /api/v1/audit-logs; do
+for ep in /api/v1/me /api/v1/folders /api/v1/folders/tree /api/v1/admin/audit-logs; do
   code=$(curl -sS -o /dev/null -w "%{http_code}" "${BASE_URL}${ep}")
   echo "${ep} -> HTTP ${code}"
   test "${code}" = "401"
@@ -550,7 +570,21 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec -T postg
 
 ---
 
-## بخش ۷ — دستورالعمل بازگشت سریع و قطعی به نسخه قبلی (`Rollback`) با حفظ داده‌ها
+## بخش ۷ — دستورالعمل ارتقای نسخه‌مند و بازگشت سریع به نسخه قبلی (`Upgrade & Rollback`) با حفظ داده‌ها
+
+> **مسیر خودکار استاندارد ارتقا و بازگشت نسخه (برش ۱۲)**:
+> اسکریپت `./scripts/ops/upgrade.sh` به‌صورت خودکار پیش‌بررسی (`preflight.sh`)، **بکاپ هماهنگ و رمزنگاری‌شده اجباری پیش از ارتقا** (`backup.sh --label pre-upgrade`)، تشخیص پویای تغییر اسکیما (`alembic current` در برابر `alembic heads`)، اعمال شرطی مایگریشن، راه‌اندازی ترتیبی، `smoke-check.sh` و ثبت ژورنال خارج از مخزن را اجرا می‌کند. در صورت هرگونه خطا، بلافاصله `nginx`/`frontend`/`backend` را متوقف کرده (هرگز `down -v` یا `alembic downgrade` کورکورانه اجرا نمی‌کند) و فرمان دقیق بازگشت **شاخه A** یا **شاخه B** را چاپ می‌نماید:
+>
+> ```bash
+> # پیش‌نمایش امن ارتقا بدون هیچ تغییر یا ساخت ایمیج
+> ./scripts/ops/upgrade.sh --key-file /etc/archive-documents-keys/backup.passphrase --dry-run
+>
+> # اجرای واقعی ارتقا (در سرور آفلاین پرچم --offline اضافه شود)
+> ./scripts/ops/upgrade.sh --key-file /etc/archive-documents-keys/backup.passphrase
+>
+> # بازگشت صریح شاخه A (کدی/ایمیجی بدون تغییر اسکیما) به کامیت پایدار قبلی
+> ./scripts/ops/upgrade.sh --rollback-branch-a --to-ref <STABLE_REF>
+> ```
 
 هرگاه پس از استقرار یک نسخه جدید، هر یک از آزمون‌های `Smoke Test` (بخش ۵) شکست بخورد یا نقص عملیاتی بحرانی مشاهده شود، بازگشت باید **بدون اتلاف وقت و دقیقاً بر اساس درخت تصمیم زیر** انجام شود.
 
@@ -607,6 +641,10 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
    - پاسخ `200 {"status":"ok"}` از `/api/v1/health`
    - آزمون دانلود با راستی‌آزمایی `SHA-256` روی اسناد موجود
    - فعال بودن تریگرهای `42501` روی `audit_logs` و `document_versions`
+
+### ۷.۴ الزام دائمی هم‌گامی اسکریپت‌های عملیاتی در نسخه‌ها و برش‌های بعدی (`Version-Sync & Upgrade Parity Rule`)
+
+مطابق قاعده دائمی ثبت‌شده در [scripts/ops/README.md](../../scripts/ops/README.md)، در تمام برش‌ها و نسخه‌های آینده سامانه، هیچ تغییری در متغیرهای محیطی (`deploy/.env.example` / `config.py`)، مایگریشن‌های Alembic، جداول عمومی PostgreSQL، ساختار `deploy/`، مسیرهای ذخیره‌سازی، ابزارهای CLI یا قرارداد OpenAPI مجاز به عبور از **Gate 4** و **Gate 5** نیست مگر آنکه هم‌گامی اسکریپت‌های `scripts/ops/*.sh` با نسخه جدید بررسی، در صورت نیاز به‌روزرسانی و با `bash -n` و آزمون ایزوله راستی‌آزمایی شده باشد.
 
 ---
 

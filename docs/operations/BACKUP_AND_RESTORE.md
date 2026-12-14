@@ -6,7 +6,7 @@
 **هدف نقطه بازیابی مصوب پایلوت (`RPO`)**: حداکثر `24` ساعت (پشتیبان‌گیری شبانه + بکاپ اجباری پیش از هر ارتقا/تغییر)  
 **رمزنگاری استاندارد در سکون (`Q3`)**: `OpenSSL` (`aes-256-cbc` با `-pbkdf2 -iter 600000 -salt`)  
 **انتقال خارج از سرور (`Q3`)**: `SSH`/`rsync` (یا `scp`) همراه با راستی‌آزمایی `SHA256SUMS` در مقصد راه دور  
-**اسناد مکمل**: [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) · [DRP.md](./DRP.md) · [PILOT_READINESS_CHECKLIST.md](./PILOT_READINESS_CHECKLIST.md)
+**اسناد مکمل**: [DEPLOYMENT_RUNBOOK.md](./DEPLOYMENT_RUNBOOK.md) · [DRP.md](./DRP.md) · [PILOT_READINESS_CHECKLIST.md](./PILOT_READINESS_CHECKLIST.md) · [scripts/ops/README.md](../../scripts/ops/README.md)
 
 ---
 
@@ -48,6 +48,27 @@
 ---
 
 ## بخش ۳ — اجرای گام‌به‌گام بکاپ هماهنگ، تولید `manifest.json` و `SHA256SUMS`
+
+> **مسیر خودکار استاندارد با `scripts/ops/backup.sh` (پیشنهادی — برش ۱۲)**:
+> اسکریپت `./scripts/ops/backup.sh` تمامی مراحل بخش ۳ و ۴ را به‌صورت اتمیک با توقف کوتاه `backend` و `trap` بازیابی خودکار، کشف **پویای** همه جداول عمومی از `pg_tables`، حذف `staging/`، رمزنگاری `OpenSSL` (`aes-256-cbc -pbkdf2 -iter 600000 -salt`)، گارد خروج مسیر و کلید (`0600`) از مخزن، حالت `--dry-run` و انتقال اختیاری `--offhost` (`SSH`/`rsync` + راستی‌آزمایی راه دور) اجرا می‌کند:
+>
+> ```bash
+> # ۱. پیش‌نمایش امن بدون توقف سرویس یا ایجاد فایل (Dry-Run)
+> ./scripts/ops/backup.sh --key-file /etc/archive-documents-keys/backup.passphrase --dry-run
+>
+> # ۲. اجرای بکاپ هماهنگ شبانه محلی (خارج از مخزن)
+> ./scripts/ops/backup.sh --key-file /etc/archive-documents-keys/backup.passphrase --label nightly
+>
+> # ۳. اجرای بکاپ هماهنگ به همراه انتقال امن SSH/rsync و راستی‌آزمایی SHA256SUMS روی سرور ثانویه/NAS
+> ./scripts/ops/backup.sh \
+>   --key-file /etc/archive-documents-keys/backup.passphrase \
+>   --label nightly \
+>   --offhost \
+>   --remote-target "<BACKUP_SSH_USER>@<BACKUP_NAS_OR_HOST_IP>:/srv/archive-documents-backups/pilot" \
+>   --ssh-key /etc/archive-documents-keys/backup_transfer_ed25519
+> ```
+>
+> گام‌های دستی زیر جهت شفافیت کامل معماری و ممیزی عملیاتی حفظ شده‌اند.
 
 > **قانون بهداشت مخزن**: مسیر کاری بکاپ (`BACKUP_BASE`) باید **کاملاً خارج از مخزن Git** (مانند `/var/backups/archive-documents` یا `~/archive-documents-backups`) با سطح دسترسی `0700` باشد. همچنین از همان ایمیج ساخته‌شده `backend` (دارای **GNU `tar`** با پشتیبانی `--numeric-owner` و بدون نیاز به دریافت ایمیج اضافه در محیط‌های آفلاین) برای آرشیو `vault_blob_storage` استفاده می‌شود.
 
@@ -239,11 +260,28 @@ ssh -i "${SSH_KEY}" -o BatchMode=yes "${REMOTE_USER}@${REMOTE_HOST}" \
 | **پیش از ارتقا (`Pre-Upgrade`)** | پیش از هر تغییر نسخه یا مایگریشن | سرور ثانویه / NAS (برچسب‌گذاری با کامیت هدف) | حداقل `30` روز پس از پایداری ارتقا | مبنای Rollback شاخه B |
 | **تمرین بازیابی (`Restore Drill`)** | پیش از شروع پایلوت + ماهانه | محیط ایزوله موقت (بدون تماس با دیتابیس زنده) | ثبت گزارش تاییدشده در مستندات عملیات | اثبات مستمر بازیابی‌پذیری صفر-اتلاف |
 
-> برای زمان‌بندی شبانه، اسکریپت بکاپ (مبتنی بر بخش‌های ۳ و ۴) را خارج از مخزن Git (مثلاً در `/usr/local/sbin/archive-pilot-backup.sh` با سطح دسترسی `0700`) قرار داده و از طریق یک تایمر `systemd` یا `cron` شبانه با ثبت لاگ در `/var/log/archive-pilot-backup.log` اجرا کنید.
+> برای زمان‌بندی شبانه، فراخوانی `./scripts/ops/backup.sh --key-file /etc/archive-documents-keys/backup.passphrase --label nightly --offhost --remote-target ... --ssh-key ...` را از طریق یک تایمر `systemd` یا `cron` شبانه اجرا کنید (لاگ‌های زمان‌دار با پالایش خودکار اسرار در `/var/log/archive-documents-ops` ثبت می‌شوند).
 
 ---
 
 ## بخش ۶ — دستورالعمل بازیابی کامل روی هدف تمیز (Clean-Target Full Restore)
+
+> **مسیر خودکار محافظت‌شده با `scripts/ops/restore.sh` (پیشنهادی — برش ۱۲)**:
+> اسکریپت `./scripts/ops/restore.sh` ابتدا (پیش از تماس با هر کانتینر یا دیتابیس) `SHA256SUMS` بیرونی، رمزگشایی `OpenSSL` و `SHA256SUMS` داخلی را راستی‌آزمایی می‌کند، بدون پرچم صریح `--yes-i-understand-clean-target` از اجرا سر باز می‌زند، در صورت وجود جدول قبلی بدون `--recreate-db` متوقف می‌شود، و پس از بازیابی، برابری `100%` پویای همه جداول `manifest.json`، `SHA-256` همه فایل‌های `blobs/`، مالکیت `10001:10001` (`0700`/`0640`) + بازسازی `staging/`، عدم تغییرپذیری `SQLSTATE 42501` تحت هر دو نقش و `smoke-check.sh` را خودکار تأیید می‌نماید:
+>
+> ```bash
+> # ۱. راستی‌آزمایی رمزنگاری و چک‌سام بسته در حالت --dry-run (بدون لمس محیط هدف)
+> ./scripts/ops/restore.sh \
+>   --bundle "/var/backups/archive-documents/bundles/<TS_LABEL>" \
+>   --key-file /etc/archive-documents-keys/backup.passphrase \
+>   --dry-run
+>
+> # ۲. اجرای واقعی بازیابی روی هدف تمیز (در صورت بازسازی دیتابیس موجود --recreate-db اضافه شود)
+> ./scripts/ops/restore.sh \
+>   --bundle "/var/backups/archive-documents/bundles/<TS_LABEL>" \
+>   --key-file /etc/archive-documents-keys/backup.passphrase \
+>   --yes-i-understand-clean-target --recreate-db
+> ```
 
 > **قاعده حیاتی درباره تریگرهای عدم تغییرپذیری (`SQLSTATE 42501`)**: هرگز `pg_restore` را روی پایگاه داده کثیف و دارای داده‌های قبلی اجرا نکنید؛ وجود تریگرهای `trg_audit_logs_immutable` و `trg_document_versions_immutable` و کلیدهای اصلی موجود باعث خطای بازیابی می‌شود. بازیابی باید **همواره روی یک پایگاه داده تازه و تمیز مقداردهی‌شده با `deploy/postgres/init-roles.sql`** و یک حجم تمیز `vault_blob_storage` انجام شود.
 
