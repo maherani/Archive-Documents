@@ -25,6 +25,13 @@ deploy/.env.*
 *.pem
 *.key
 
+# Database Backups & Encrypted Archives (NEVER commit SQL dumps or backup bundles)
+backups/
+*.sql
+*.dump
+*.tar.gz.enc
+!deploy/postgres/*.sql
+
 # Logs & OS Artifacts
 *.log
 *.tmp
