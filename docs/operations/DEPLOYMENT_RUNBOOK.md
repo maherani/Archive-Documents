@@ -174,7 +174,7 @@ OIDC_JWKS_URI=https://oidc-disabled.invalid/.well-known/jwks.json
 | `LOCAL_STORAGE_ROOT` | `backend` | خیر (پیش‌فرض: `/var/lib/archive-vault`) | `/var/lib/archive-vault` | مسیر مانت حجم `vault_blob_storage` خارج از هرگونه webroot. |
 | `MAX_UPLOAD_SIZE_BYTES` | `backend` | خیر (پیش‌فرض: `52428800`) | `52428800` (`50 MB`) | باید کمتر از سقف `client_max_body_size 55m` در `deploy/nginx/nginx.conf` باقی بماند. |
 | `ALLOWED_CONTENT_TYPES` | `backend` | توصیه‌شده (در `deploy/.env`) | فهرست ۱۴ نوع MIME در `deploy/.env.example` | **نکته مهم**: اگر در `deploy/.env` تعریف نشود، مقدار پیش‌فرض `deploy/docker-compose.yml` فقط ۵ نوع (`pdf, jpeg, png, tiff, txt`) را مجاز می‌کند و فایل‌های Office/OpenDocument رد می‌شوند. |
-| `NGINX_HTTP_PORT` | `nginx` | خیر (پیش‌فرض: `8080`) | `8080` | پورت HTTP میزبان که باید توسط فایروال میزبان منحصراً به شبکه داخلی پایلوت محدود شود. |
+| `NGINX_HTTP_PORT` | `nginx` | بله (پیش‌فرض قطعی: `8080`) | `8080` | پورت HTTP میزبان تثبیت‌شده روی `8080` (هم‌تراز با `"${NGINX_HTTP_PORT:-8080}:8080"` و قوانین فایروال میزبان)؛ هرگونه مغایرت با `8080` پیش از استقرار در `preflight.sh` و بررسی `docker compose config` هشدار می‌دهد. |
 
 ### ۲.۴ متغیرهای سیاست امنیتی داخلی در `backend/app/config.py` (مقادیر پیش‌فرض ایمن زمان اجرا)
 
@@ -300,6 +300,14 @@ git rev-parse --short HEAD          # مورد انتظار: 6e9fa2b
 # بررسی نحو فایل compose بدون چاپ اسرار روی لاگ مشترک (صرفاً بررسی کد خروج)
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml config --quiet && echo "COMPOSE_CONFIG_OK"
 
+# گارد پیش از استقرار: هشدار در صورت مغایرت پورت نهایی سرویس nginx با مقدار قطعی 8080 (بدون چاپ اسرار)
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml config --format json | python3 -c '
+import json, sys
+ports = json.load(sys.stdin)["services"]["nginx"].get("ports", [])
+bad = [str(p.get("published")) + ":" + str(p.get("target")) for p in ports if str(p.get("published")) != "8080" or str(p.get("target")) != "8080"]
+print("WARN: nginx port mismatch ->", ", ".join(bad) or "<none>", "(expected 8080:8080)") if (not ports or bad) else print("PASS: nginx port verified as 8080:8080")
+'
+
 # در محیط متصل: ساخت ایمیج‌های backend و frontend
 # (در محیط آفلاین که docker load انجام شده، این گام را رد کنید)
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml build backend frontend
@@ -416,7 +424,7 @@ stat -c '%a %n' deploy/.env
 ```
 
 - [ ] `APP_ENV=production` و `DEV_JWT_ISSUER_ENABLED=False` تأیید شد.
-- [ ] پورت‌های `5432` و `8000` روی میزبان منتشر نشده‌اند و تنها پورت لبه `8080` فعال است.
+- [ ] پورت‌های `5432` و `8000` روی میزبان منتشر نشده‌اند و تنها پورت لبه تثبیت‌شده `8080` (`NGINX_HTTP_PORT=8080` بدون هشدار مغایرت در `preflight.sh`) فعال است.
 - [ ] فایروال میزبان (`DOCKER-USER` / `ufw`) اتصال به `:8080` را از یک IP خارج از `<PILOT_SUBNET_CIDR>` مسدود می‌کند.
 - [ ] مالکیت `/var/lib/archive-vault/{blobs,staging}` دقیقاً `10001:10001` با دسترسی `700` است.
 - [ ] `alembic current` دقیقاً `0004_username_password_auth (head)` است و `deploy/.env` دارای دسترسی `600` می‌باشد.
@@ -645,6 +653,33 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 ### ۷.۴ الزام دائمی هم‌گامی اسکریپت‌های عملیاتی در نسخه‌ها و برش‌های بعدی (`Version-Sync & Upgrade Parity Rule`)
 
 مطابق قاعده دائمی ثبت‌شده در [scripts/ops/README.md](../../scripts/ops/README.md)، در تمام برش‌ها و نسخه‌های آینده سامانه، هیچ تغییری در متغیرهای محیطی (`deploy/.env.example` / `config.py`)، مایگریشن‌های Alembic، جداول عمومی PostgreSQL، ساختار `deploy/`، مسیرهای ذخیره‌سازی، ابزارهای CLI یا قرارداد OpenAPI مجاز به عبور از **Gate 4** و **Gate 5** نیست مگر آنکه هم‌گامی اسکریپت‌های `scripts/ops/*.sh` با نسخه جدید بررسی، در صورت نیاز به‌روزرسانی و با `bash -n` و آزمون ایزوله راستی‌آزمایی شده باشد.
+
+---
+
+## بخش ۸ — وضعیت نهایی استقرار و پورت `8080`
+
+- **وضعیت نهایی استقرار (سرور اصلی)**: پس از `Restart` سرور، دسترسی سامانه به‌صورت پایدار برقرار است و کانتینر `nginx` روی پورت تثبیت‌شده `8080` (`NGINX_HTTP_PORT=8080`) با نگاشت Docker دقیقاً `8080:8080` فعال است.
+- **مرزبندی محیط‌ها**: لپ‌تاپ توسعه صرفاً محیط دولوپ و شبیه‌سازی ایزوله است و هیچ ارتباط شبکه‌ای با سرور اصلی و کلاینت واسط ندارد؛ از این‌رو تست‌های نهایی مرجع و ملاک تأیید عملیاتی منحصراً مربوط به **سرور اصلی** است.
+- **چک‌لیست راستی‌آزمایی پس از استقرار / پس از `Restart` سرور اصلی**:
+  - [ ] بررسی وضعیت پایدار هر ۴ کانتینر و تأیید نگاشت `8080:8080` برای کانتینر `nginx`
+  - [ ] تست سلامت اندپوینت `/api/v1/health` روی پورت `8080` و دریافت `200 {"status":"ok"}`
+  - [ ] اطمینان از خالی بودن زنجیره `DOCKER-USER` از قوانین مزاحم/مسدودکننده در وضعیت فعلی سرور
+  - [ ] اطمینان از عدم وجود و عدم ردیابی فایل `.env` در Git
+
+```bash
+# ۱. بررسی وضعیت کانتینرها و نگاشت پورت 8080:8080
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps
+
+# ۲. تست سلامت سرویس روی پورت 8080
+curl -fsS -w "\nHTTP_CODE=%{http_code}\n" http://127.0.0.1:8080/api/v1/health
+
+# ۳. اطمینان از خالی بودن زنجیره DOCKER-USER (صرفاً قانون پیش‌فرض RETURN بدون قاعده مسدودکننده)
+sudo iptables -S DOCKER-USER
+
+# ۴. اطمینان از عدم وجود deploy/.env در ردیابی Git (خروجی هر دو باید فاقد .env باشد)
+git ls-files deploy/.env
+git status --short
+```
 
 ---
 

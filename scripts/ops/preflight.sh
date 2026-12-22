@@ -192,6 +192,15 @@ if not actual.get("ALLOWED_CONTENT_TYPES", "").strip():
 if not actual.get("BOOTSTRAP_SUPER_ADMIN_SUBJECT", "").strip() or "CHANGE_ME" in actual.get("BOOTSTRAP_SUPER_ADMIN_SUBJECT", "").upper():
     warnings.append("BOOTSTRAP_SUPER_ADMIN_SUBJECT still contains empty or CHANGE_ME placeholder")
 
+# Reverse proxy HTTP edge port validation (canonical fixed default: 8080)
+nginx_port_raw = actual.get("NGINX_HTTP_PORT", "").strip()
+if not nginx_port_raw:
+    warnings.append("NGINX_HTTP_PORT is empty in deploy/.env (falling back to 8080; set NGINX_HTTP_PORT=8080 explicitly)")
+elif not nginx_port_raw.isdigit() or not (1 <= int(nginx_port_raw) <= 65535):
+    errors.append(f"NGINX_HTTP_PORT must be a valid TCP port 1..65535 (canonical: 8080; found: '{nginx_port_raw}')")
+elif nginx_port_raw != "8080":
+    warnings.append(f"NGINX_HTTP_PORT in deploy/.env is '{nginx_port_raw}' (differs from canonical 8080; align host firewall and client URLs or restore NGINX_HTTP_PORT=8080)")
+
 for w in warnings:
     print(f"WARN:{w}")
 for e in errors:
@@ -218,10 +227,66 @@ PY
   fi
 fi
 
-# 5. Compose syntax & substitution validation (quiet — zero secret printing)
+# 5. Compose syntax, substitution & canonical nginx :8080 port guard (zero secret printing)
+RESOLVED_NGINX_PORT=""
 if [[ "${ENV_READABLE}" == "1" ]]; then
   if ops_compose config --quiet >/dev/null 2>&1; then
     pf_pass "Docker Compose configuration syntax validated cleanly"
+    port_check_output=""
+    if port_check_output="$(ops_compose config --format json 2>/dev/null | python3 -c '
+import json, sys
+
+cfg = json.load(sys.stdin)
+ports = cfg.get("services", {}).get("nginx", {}).get("ports") or []
+if not ports:
+    print("FAIL:Resolved Compose nginx service declares no published HTTP port (expected 8080:8080)")
+    sys.exit(1)
+
+published_ports = []
+mismatches = []
+for entry in ports:
+    if isinstance(entry, dict):
+        pub = str(entry.get("published", "")).strip()
+        tgt = str(entry.get("target", "")).strip()
+    else:
+        parts = str(entry).split(":")
+        pub = parts[-2] if len(parts) >= 2 else ""
+        tgt = parts[-1]
+    if pub:
+        published_ports.append(pub)
+    if pub != "8080" or tgt != "8080":
+        mismatches.append((pub or "<unset>") + ":" + (tgt or "<unset>"))
+
+primary_pub = published_ports[0] if published_ports else "8080"
+print("PORT:" + primary_pub)
+if mismatches:
+    print("WARN:Resolved Compose nginx port mapping is " + ", ".join(mismatches) + " (differs from canonical 8080:8080; verify NGINX_HTTP_PORT=8080 and host firewall rules before deployment)")
+else:
+    print("PASS:Resolved Compose nginx port mapping matches canonical 8080:8080 (NGINX_HTTP_PORT=8080)")
+')"; then
+      while IFS= read -r line; do
+        [[ -z "${line}" ]] && continue
+        if [[ "${line}" == PORT:* ]]; then
+          RESOLVED_NGINX_PORT="${line#PORT:}"
+        elif [[ "${line}" == PASS:* ]]; then
+          pf_pass "${line#PASS:}"
+        elif [[ "${line}" == WARN:* ]]; then
+          pf_warn "${line#WARN:}"
+        fi
+      done <<< "${port_check_output}"
+    else
+      saw_port_fail=0
+      while IFS= read -r line; do
+        [[ -z "${line}" ]] && continue
+        if [[ "${line}" == FAIL:* ]]; then
+          pf_fail "${line#FAIL:}"
+          saw_port_fail=1
+        fi
+      done <<< "${port_check_output}"
+      if [[ "${saw_port_fail}" == "0" ]]; then
+        pf_fail "Unable to inspect resolved nginx port mapping via 'docker compose config --format json'"
+      fi
+    fi
   else
     pf_fail "Docker Compose configuration validation failed ('docker compose config --quiet')"
   fi
@@ -261,7 +326,7 @@ if [[ "${disk_pct}" =~ ^[0-9]+$ ]]; then
 fi
 
 # 8. Pilot internal HTTP :8080 firewall awareness (Q4)
-http_port="$(ops_get_env_value "NGINX_HTTP_PORT" "${ARCHIVE_ENV_FILE}" 2>/dev/null || echo "8080")"
+http_port="${RESOLVED_NGINX_PORT:-${NGINX_HTTP_PORT:-$(ops_get_env_value "NGINX_HTTP_PORT" "${ARCHIVE_ENV_FILE}" 2>/dev/null || echo "8080")}}"
 http_port="${http_port:-8080}"
 fw_verified=0
 if command -v iptables >/dev/null 2>&1 && iptables -S DOCKER-USER >/dev/null 2>&1; then
